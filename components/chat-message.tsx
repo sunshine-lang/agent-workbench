@@ -5,6 +5,7 @@ import {
   type ChatUIMessage,
   type TextMessagePart,
 } from "@/tools"
+import { ChainOfThought } from "@/components/chain-of-thought"
 import { MessageActions } from "@/components/message-actions"
 import { AskUserPart } from "@/components/parts/ask-user-part"
 import { GithubRepoPart } from "@/components/parts/github-repo-part"
@@ -12,6 +13,14 @@ import { ReasoningPart } from "@/components/parts/reasoning-part"
 import { SourcesPart } from "@/components/parts/sources-part"
 import { TextPart } from "@/components/parts/text-part"
 import { WebSearchPart } from "@/components/parts/web-search-part"
+import {
+  DeleteFilePart,
+  EditFilePart,
+  ListFilesPart,
+  ReadFilePart,
+  RunCommandPart,
+  WriteFilePart,
+} from "@/components/parts/workspace-tool-part"
 import { Bubble, BubbleContent } from "@/components/ui/bubble"
 import { Message, MessageContent } from "@/components/ui/message"
 import { Trace } from "@/components/ui/trace"
@@ -19,7 +28,17 @@ import { Trace } from "@/components/ui/trace"
 type StepPart = Extract<
   ChatMessagePart,
   {
-    type: "reasoning" | "tool-github_repo" | "tool-ask_user" | "tool-web_search"
+    type:
+      | "reasoning"
+      | "tool-list_files"
+      | "tool-read_file"
+      | "tool-edit_file"
+      | "tool-write_file"
+      | "tool-delete_file"
+      | "tool-run_command"
+      | "tool-github_repo"
+      | "tool-ask_user"
+      | "tool-web_search"
   }
 >
 
@@ -27,21 +46,50 @@ export function ChatMessage({
   message,
   isStreaming = false,
   onRetry,
+  onOpenFile,
 }: {
   message: ChatUIMessage
   isStreaming?: boolean
   onRetry?: () => void
+  onOpenFile?: (path: string) => void
 }) {
   if (message.role === "user") {
+    const fileParts = message.parts.filter((part) => part.type === "file")
+    const textContent = message.parts
+      .filter((part) => part.type === "text")
+      .map((part) => part.text)
+      .join("")
+
     return (
       <Message align="end">
         <MessageContent>
           <Bubble align="end" variant="muted">
-            <BubbleContent>
-              {message.parts
-                .filter((part) => part.type === "text")
-                .map((part) => part.text)
-                .join("")}
+            <BubbleContent className="flex flex-col gap-2">
+              {fileParts.length > 0 && (
+                <div className="flex flex-wrap gap-2">
+                  {fileParts.map((part, i) =>
+                    part.mediaType?.startsWith("image/") ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img
+                        key={i}
+                        src={part.url}
+                        alt={part.filename ?? "uploaded image"}
+                        className="max-h-48 max-w-64 rounded-xl object-contain"
+                      />
+                    ) : (
+                      <span
+                        key={i}
+                        className="bg-background/70 rounded-lg px-2 py-1 font-mono text-xs"
+                      >
+                        {part.filename ?? "附件"}
+                      </span>
+                    )
+                  )}
+                </div>
+              )}
+              {textContent && (
+                <div className="whitespace-pre-wrap">{textContent}</div>
+              )}
             </BubbleContent>
           </Bubble>
         </MessageContent>
@@ -57,52 +105,124 @@ export function ChatMessage({
     .flatMap((block) => (Array.isArray(block) ? [] : block.text))
     .join("\n\n")
 
+  function renderStepPart(part: StepPart, partIndex: number) {
+    switch (part.type) {
+      case "reasoning":
+        return (
+          <ReasoningPart
+            key={partIndex}
+            part={part}
+            isStreaming={isStreaming}
+            duration={
+              message.metadata?.reasoningDurations?.[
+                reasoningParts.indexOf(part)
+              ]
+            }
+          />
+        )
+      case "tool-list_files":
+        return (
+          <ListFilesPart
+            key={part.toolCallId}
+            part={part}
+            isStreaming={isStreaming}
+            onOpenFile={onOpenFile}
+          />
+        )
+      case "tool-read_file":
+        return (
+          <ReadFilePart
+            key={part.toolCallId}
+            part={part}
+            isStreaming={isStreaming}
+            onOpenFile={onOpenFile}
+          />
+        )
+      case "tool-edit_file":
+        return (
+          <EditFilePart
+            key={part.toolCallId}
+            part={part}
+            isStreaming={isStreaming}
+            onOpenFile={onOpenFile}
+          />
+        )
+      case "tool-write_file":
+        return (
+          <WriteFilePart
+            key={part.toolCallId}
+            part={part}
+            isStreaming={isStreaming}
+            onOpenFile={onOpenFile}
+          />
+        )
+      case "tool-delete_file":
+        return <DeleteFilePart key={part.toolCallId} part={part} />
+      case "tool-run_command":
+        return <RunCommandPart key={part.toolCallId} part={part} />
+      case "tool-github_repo":
+        return (
+          <GithubRepoPart
+            key={part.toolCallId}
+            part={part}
+            isStreaming={isStreaming}
+          />
+        )
+      case "tool-ask_user":
+        return <AskUserPart key={part.toolCallId} part={part} />
+      case "tool-web_search":
+        return (
+          <WebSearchPart
+            key={part.toolCallId}
+            part={part}
+            isStreaming={isStreaming}
+          />
+        )
+    }
+  }
+
   return (
     <Message align="start">
       <MessageContent>
-        {blocks.map((block, index) =>
-          Array.isArray(block) ? (
+        {blocks.map((block, index) => {
+          if (!Array.isArray(block)) {
+            return <TextPart key={index} part={block} />
+          }
+
+          const hasFollowingBlock = index < blocks.length - 1
+          const blockRunning = isStreaming && !hasFollowingBlock
+          const failedCount = block.filter((part) => isStepFailed(part)).length
+          const totalReasoningMs = block.reduce((sum, part) => {
+            if (part.type !== "reasoning") return sum
+            const ms =
+              message.metadata?.reasoningDurations?.[
+                reasoningParts.indexOf(part)
+              ] ?? 0
+            return sum + ms
+          }, 0)
+
+          if (block.length >= 2) {
+            return (
+              <ChainOfThought
+                key={index}
+                stepCount={block.length}
+                failedCount={failedCount}
+                running={blockRunning}
+                totalReasoningMs={totalReasoningMs}
+              >
+                {block.map((part, partIndex) =>
+                  renderStepPart(part, partIndex)
+                )}
+              </ChainOfThought>
+            )
+          }
+
+          return (
             <Trace key={index}>
-              {block.map((part, partIndex) => {
-                switch (part.type) {
-                  case "reasoning":
-                    return (
-                      <ReasoningPart
-                        key={partIndex}
-                        part={part}
-                        isStreaming={isStreaming}
-                        duration={
-                          message.metadata?.reasoningDurations?.[
-                            reasoningParts.indexOf(part)
-                          ]
-                        }
-                      />
-                    )
-                  case "tool-github_repo":
-                    return (
-                      <GithubRepoPart
-                        key={part.toolCallId}
-                        part={part}
-                        isStreaming={isStreaming}
-                      />
-                    )
-                  case "tool-ask_user":
-                    return <AskUserPart key={part.toolCallId} part={part} />
-                  case "tool-web_search":
-                    return (
-                      <WebSearchPart
-                        key={part.toolCallId}
-                        part={part}
-                        isStreaming={isStreaming}
-                      />
-                    )
-                }
-              })}
+              {block.map((part, partIndex) => renderStepPart(part, partIndex))}
             </Trace>
-          ) : (
-            <TextPart key={index} part={block} />
           )
-        )}
+        })}
         {!isStreaming && <SourcesPart parts={message.parts} />}
         {!isStreaming && text && (
           <MessageActions text={text} onRetry={onRetry} />
@@ -110,6 +230,28 @@ export function ChatMessage({
       </MessageContent>
     </Message>
   )
+}
+
+function isStepFailed(part: StepPart): boolean {
+  if (part.type === "reasoning") return false
+  if (part.state === "output-error") return true
+  if (part.state !== "output-available") return false
+  if (
+    typeof part.output === "object" &&
+    part.output !== null &&
+    "error" in part.output
+  ) {
+    return true
+  }
+  if (
+    typeof part.output === "object" &&
+    part.output !== null &&
+    "approved" in part.output &&
+    part.output.approved === false
+  ) {
+    return true
+  }
+  return false
 }
 
 // Text splits the steps into runs, and each run of steps gets its own Trace.
@@ -140,13 +282,21 @@ function groupParts(parts: ChatMessagePart[]) {
 }
 
 function isStepPart(part: ChatMessagePart): part is StepPart {
-  // An unanswered question shows in the QuestionCard, not in the Trace.
-  if (part.type === "tool-ask_user") {
+  // Pending client-resolved tools render in QuestionCard or ApprovalCard, not Trace.
+  if (
+    part.type === "tool-ask_user" ||
+    part.type === "tool-delete_file" ||
+    part.type === "tool-run_command"
+  ) {
     return part.state === "output-available"
   }
 
   return (
     part.type === "reasoning" ||
+    part.type === "tool-list_files" ||
+    part.type === "tool-read_file" ||
+    part.type === "tool-edit_file" ||
+    part.type === "tool-write_file" ||
     part.type === "tool-github_repo" ||
     part.type === "tool-web_search"
   )

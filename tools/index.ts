@@ -3,21 +3,65 @@ import { type InferUITools, type UIDataTypes, type UIMessage } from "ai"
 import { askUser } from "./ask_user"
 import { githubRepo } from "./github_repo"
 import { getWebSearch } from "./web_search"
+import {
+  deleteFileTool,
+  editFileApprovalTool,
+  editFileTool,
+  listFiles,
+  readFileTool,
+  runCommandTool,
+  writeFileApprovalTool,
+  writeFileTool,
+} from "./workspace"
 
 const baseTools = {
+  list_files: listFiles,
+  read_file: readFileTool,
+  edit_file: editFileTool,
+  write_file: writeFileTool,
+  delete_file: deleteFileTool,
+  run_command: runCommandTool,
   github_repo: githubRepo,
   ask_user: askUser,
 }
 
-export function getTools(modelId: string) {
+const readOnlyTools = {
+  list_files: listFiles,
+  read_file: readFileTool,
+  github_repo: githubRepo,
+  ask_user: askUser,
+}
+
+export function getTools(
+  modelId: string,
+  options?: { requireEditApproval?: boolean; planMode?: boolean }
+) {
+  const activeTools = options?.planMode
+    ? readOnlyTools
+    : options?.requireEditApproval
+      ? {
+          ...baseTools,
+          edit_file: editFileApprovalTool,
+          write_file: writeFileApprovalTool,
+        }
+      : baseTools
   const webSearch = getWebSearch(modelId)
-  return webSearch ? { ...baseTools, web_search: webSearch } : baseTools
+  return webSearch ? { ...activeTools, web_search: webSearch } : activeTools
+}
+
+export interface ChatUsageMetadata {
+  input: number
+  output: number
+  reasoning: number
+  total: number
 }
 
 export type ChatUIMessage = UIMessage<
   {
     // Milliseconds per reasoning part, keyed by its index in the message.
     reasoningDurations?: Record<number, number>
+    // Latest step token usage for the context window meter.
+    usage?: ChatUsageMetadata
   },
   UIDataTypes,
   InferUITools<typeof baseTools> & {
@@ -52,4 +96,34 @@ export type AskUserToolPart = Extract<
 export type WebSearchToolPart = Extract<
   ChatMessagePart,
   { type: "tool-web_search" }
+>
+
+export type ListFilesToolPart = Extract<
+  ChatMessagePart,
+  { type: "tool-list_files" }
+>
+
+export type ReadFileToolPart = Extract<
+  ChatMessagePart,
+  { type: "tool-read_file" }
+>
+
+export type WriteFileToolPart = Extract<
+  ChatMessagePart,
+  { type: "tool-write_file" }
+>
+
+export type EditFileToolPart = Extract<
+  ChatMessagePart,
+  { type: "tool-edit_file" }
+>
+
+export type DeleteFileToolPart = Extract<
+  ChatMessagePart,
+  { type: "tool-delete_file" }
+>
+
+export type RunCommandToolPart = Extract<
+  ChatMessagePart,
+  { type: "tool-run_command" }
 >

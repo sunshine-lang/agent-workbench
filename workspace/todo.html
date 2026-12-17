@@ -1,0 +1,1468 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>我的待办 · Todo</title>
+<script>
+  /* 在样式生效前先定下主题，避免深色环境下的白屏闪烁 */
+  (function () {
+    try {
+      var mode = localStorage.getItem("todo.theme.v1") || "auto";
+      var dark =
+        mode === "dark" ||
+        (mode !== "light" && window.matchMedia("(prefers-color-scheme: dark)").matches);
+      document.documentElement.dataset.theme = dark ? "dark" : "light";
+    } catch (e) { /* 隐私模式下读写失败，退回浅色即可 */ }
+  })();
+</script>
+<style>
+  :root {
+    color-scheme: light;
+    /* 素雅中性：暖灰画布 + 低饱和灰蓝点睛 */
+    --bg-1: #f8f8f6;
+    --bg-2: #eef1f4;
+    --bg-3: #e4e8ec;
+    --glow: rgba(255, 255, 255, 0.95);
+    --card: rgba(255, 255, 255, 0.84);
+    --card-border: rgba(255, 255, 255, 0.95);
+    --text: #24272c;
+    --muted: #858a92;
+    --line: rgba(36, 39, 44, 0.08);
+    --accent: #4d5a78;
+    --accent-2: #6f7d9c;
+    --accent-soft: rgba(77, 90, 120, 0.1);
+    --danger: #c2605a;
+    --green: #4f9a76;
+    --amber: #c9922f;
+    --shadow: 0 20px 45px rgba(38, 42, 48, 0.12), 0 2px 10px rgba(38, 42, 48, 0.05);
+    --blob-1: rgba(109, 125, 156, 0.16);
+    --blob-2: rgba(122, 150, 170, 0.12);
+    --due-soon-text: #8a5f16;
+    --due-soon-bg: rgba(201, 146, 47, 0.16);
+    --due-today-text: #7a4f0e;
+    --due-today-bg: rgba(201, 146, 47, 0.28);
+    --due-overdue-bg: linear-gradient(135deg, #c2605a, #a94f49);
+    --overdue-text: var(--danger);
+    --toast-bg: #24272c;
+    --toast-text: #f4f5f7;
+    --toast-action: #b9c4dd;
+  }
+
+  /* 深色：跟随系统，或由 data-theme 显式指定（<head> 里的小脚本会提前写入，避免闪烁） */
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --bg-1: #23262b;
+    --bg-2: #1b1d21;
+    --bg-3: #15171a;
+    --glow: rgba(255, 255, 255, 0.06);
+    --card: rgba(38, 41, 46, 0.86);
+    --card-border: rgba(255, 255, 255, 0.07);
+    --text: #edeef1;
+    --muted: #979ca4;
+    --line: rgba(255, 255, 255, 0.08);
+    --accent: #9aa7c6;
+    --accent-2: #7c8aab;
+    --accent-soft: rgba(154, 167, 198, 0.16);
+    --danger: #d9827c;
+    --green: #64b48c;
+    --amber: #d9a94f;
+    --shadow: 0 24px 55px rgba(0, 0, 0, 0.5);
+    --blob-1: rgba(122, 140, 190, 0.18);
+    --blob-2: rgba(96, 118, 160, 0.14);
+    --due-soon-text: #d9a94f;
+    --due-soon-bg: rgba(201, 146, 47, 0.18);
+    --due-today-text: #e6c078;
+    --due-today-bg: rgba(201, 146, 47, 0.26);
+    --due-overdue-bg: linear-gradient(135deg, #b76b65, #8f4f4a);
+    --overdue-text: #e29a94;
+    --toast-bg: #e9eaee;
+    --toast-text: #23262b;
+    --toast-action: #4d5a78;
+  }
+
+  * { box-sizing: border-box; }
+
+  html, body { height: 100%; }
+
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+      "Hiragino Sans GB", "Microsoft YaHei", Roboto, Helvetica, Arial, sans-serif;
+    color: var(--text);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 24px 16px;
+    background:
+      radial-gradient(640px 440px at 8% -10%, var(--blob-1) 0%, rgba(255, 255, 255, 0) 70%),
+      radial-gradient(580px 420px at 96% 4%, var(--blob-2) 0%, rgba(255, 255, 255, 0) 72%),
+      radial-gradient(1100px 620px at 50% -12%, var(--glow) 0%, rgba(255, 255, 255, 0) 62%),
+      linear-gradient(180deg, var(--bg-1) 0%, var(--bg-2) 55%, var(--bg-3) 100%);
+    background-attachment: fixed;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .app {
+    width: 100%;
+    max-width: 520px;
+    background: var(--card);
+    border: 1px solid var(--card-border);
+    border-radius: 24px;
+    box-shadow: var(--shadow);
+    backdrop-filter: blur(18px) saturate(140%);
+    -webkit-backdrop-filter: blur(18px) saturate(140%);
+    overflow: hidden;
+    animation: rise 0.5s cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+
+  @keyframes rise {
+    from { opacity: 0; transform: translateY(16px) scale(0.985); }
+    to   { opacity: 1; transform: translateY(0) scale(1); }
+  }
+
+  header {
+    padding: 24px 24px 18px;
+  }
+
+  .head-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+
+  .theme-btn {
+    flex: none;
+    width: 38px;
+    height: 38px;
+    border: none;
+    border-radius: 12px;
+    background: var(--accent-soft);
+    color: var(--text);
+    font-size: 17px;
+    line-height: 1;
+    cursor: pointer;
+    display: grid;
+    place-items: center;
+    transition: transform 0.16s ease, background 0.16s ease, box-shadow 0.16s ease;
+  }
+
+  .theme-btn:hover {
+    transform: translateY(-1px) rotate(-10deg);
+    background: var(--card);
+    box-shadow: 0 5px 14px rgba(0, 0, 0, 0.1);
+  }
+
+  .theme-btn:active { transform: scale(0.93); }
+
+  h1 {
+    margin: 0;
+    font-size: 23px;
+    letter-spacing: -0.02em;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+
+  h1 .dot {
+    width: 10px; height: 10px; border-radius: 50%;
+    background: linear-gradient(135deg, var(--accent), var(--accent-2));
+    box-shadow: 0 0 0 3px var(--accent-soft);
+  }
+
+  .sub {
+    margin: 6px 0 0 20px;
+    font-size: 13px;
+    color: var(--muted);
+  }
+
+  /* ---------- 完成进度条 ---------- */
+  .progress {
+    height: 6px;
+    margin: 15px 0 0;
+    border-radius: 999px;
+    background: var(--accent-soft);
+    overflow: hidden;
+  }
+
+  .progress-fill {
+    display: block;
+    width: 0;
+    height: 100%;
+    border-radius: inherit;
+    background: linear-gradient(90deg, var(--accent), var(--accent-2));
+    transition: width 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .composer {
+    display: flex;
+    gap: 10px;
+    padding: 0 24px;
+  }
+
+  .composer input {
+    flex: 1;
+    min-width: 0;
+    padding: 14px 16px;
+    font-size: 15px;
+    color: var(--text);
+    background: var(--accent-soft);
+    border: 1.5px solid transparent;
+    border-radius: 14px;
+    outline: none;
+    transition: border-color 0.18s ease, background 0.18s ease, box-shadow 0.18s ease;
+    font-family: inherit;
+  }
+
+  .composer input::placeholder { color: var(--muted); }
+
+  .composer input:focus {
+    border-color: var(--accent);
+    background: var(--card);
+    box-shadow: 0 0 0 4px var(--accent-soft);
+  }
+
+  .composer button {
+    flex: none;
+    width: 50px;
+    border: none;
+    border-radius: 14px;
+    cursor: pointer;
+    color: #fff;
+    font-size: 22px;
+    line-height: 1;
+    background: linear-gradient(135deg, var(--accent), var(--accent-2));
+    box-shadow: 0 6px 16px var(--accent-soft);
+    transition: transform 0.14s ease, filter 0.18s ease, opacity 0.18s ease;
+    display: grid;
+    place-items: center;
+  }
+
+  .composer button:hover { filter: brightness(1.08); }
+  .composer button:active { transform: scale(0.94); }
+  .composer button:disabled { opacity: 0.45; cursor: not-allowed; }
+
+  /* ---------- 优先级选择 + 截止日期 ---------- */
+  .meta-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    padding: 10px 24px 0;
+  }
+
+  .prio-group {
+    display: flex;
+    gap: 2px;
+    padding: 3px;
+    border-radius: 999px;
+    background: var(--accent-soft);
+  }
+
+  .prio-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    border: none;
+    background: transparent;
+    color: var(--muted);
+    font-family: inherit;
+    font-size: 12.5px;
+    line-height: 1;
+    padding: 6px 11px;
+    border-radius: 999px;
+    cursor: pointer;
+    transition: color 0.15s ease, background 0.15s ease;
+  }
+
+  .prio-chip:hover { color: var(--text); }
+
+  .prio-chip .swatch {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: currentColor;
+    opacity: 0.55;
+  }
+
+  .prio-chip[data-prio="none"] .swatch {
+    background: transparent;
+    border: 1.5px solid currentColor;
+    opacity: 0.75;
+  }
+
+  .prio-chip.active {
+    background: var(--card);
+    font-weight: 600;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
+  }
+
+  .prio-chip[data-prio="low"].active    { color: var(--green); }
+  .prio-chip[data-prio="medium"].active { color: var(--amber); }
+  .prio-chip[data-prio="high"].active   { color: var(--danger); }
+
+  .due-field {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    padding: 5px 12px;
+    border-radius: 999px;
+    background: var(--accent-soft);
+    color: var(--muted);
+    font-size: 12.5px;
+    line-height: 1;
+    cursor: pointer;
+    transition: box-shadow 0.15s ease, color 0.15s ease;
+  }
+
+  .due-field:hover { color: var(--text); }
+
+  .due-field:focus-within {
+    color: var(--text);
+    box-shadow: 0 0 0 3px var(--accent-soft);
+  }
+
+  .due-field input[type="date"] {
+    border: none;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    font-size: 12.5px;
+    padding: 1px 0;
+    outline: none;
+    max-width: 134px;
+    /* 跟随 :root 上显式设置的主题，而不是系统偏好 */
+    color-scheme: inherit;
+  }
+
+  .due-field input[type="date"]::-webkit-calendar-picker-indicator {
+    cursor: pointer;
+    opacity: 0.6;
+  }
+
+  .toolbar {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 16px 24px 10px;
+    flex-wrap: wrap;
+  }
+
+  .filters { display: flex; gap: 4px; }
+
+  .filters button {
+    border: none;
+    background: transparent;
+    color: var(--muted);
+    font-size: 13px;
+    font-family: inherit;
+    padding: 6px 12px;
+    border-radius: 999px;
+    cursor: pointer;
+    transition: color 0.15s ease, background 0.15s ease;
+  }
+
+  .filters button:hover { color: var(--text); }
+
+  .filters button.active {
+    color: var(--accent);
+    background: var(--accent-soft);
+    font-weight: 600;
+  }
+
+  .spacer { flex: 1; }
+
+  .clear {
+    border: none;
+    background: transparent;
+    color: var(--muted);
+    font-family: inherit;
+    font-size: 13px;
+    padding: 6px 10px;
+    border-radius: 999px;
+    cursor: pointer;
+    transition: color 0.15s ease, background 0.15s ease;
+  }
+
+  .clear:hover { color: var(--danger); background: rgba(194, 96, 90, 0.1); }
+
+  ul.list {
+    list-style: none;
+    margin: 0;
+    padding: 0 12px 8px;
+    max-height: min(52vh, 460px);
+    overflow-y: auto;
+  }
+
+  ul.list::-webkit-scrollbar { width: 8px; }
+  ul.list::-webkit-scrollbar-thumb {
+    background: var(--line);
+    border-radius: 8px;
+  }
+
+  li.item {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 12px 12px;
+    border-radius: 14px;
+    border-bottom: 1px solid var(--line);
+    transition: background 0.15s ease;
+  }
+
+  /* 仅新添加的条目播放入场动画，避免每次重新渲染时整个列表抖动 */
+  li.item.is-new {
+    animation: pop 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+
+  li.item:last-child { border-bottom: none; }
+  li.item:hover { background: var(--accent-soft); }
+
+  @keyframes pop {
+    from { opacity: 0; transform: translateY(-6px); }
+    to   { opacity: 1; transform: translateY(0); }
+  }
+
+  li.item.removing {
+    animation: fadeOut 0.2s ease forwards;
+  }
+
+  @keyframes fadeOut {
+    to { opacity: 0; transform: translateX(24px); height: 0; padding: 0; margin: 0; border-width: 0; }
+  }
+
+  .check {
+    flex: none;
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    border: 2px solid var(--muted);
+    cursor: pointer;
+    padding: 0;
+    background: transparent;
+    display: grid;
+    place-items: center;
+    color: #fff;
+    transition: border-color 0.15s ease, background 0.15s ease, transform 0.14s ease;
+  }
+
+  .check:hover { border-color: var(--accent); transform: scale(1.08); }
+
+  .check svg {
+    width: 12px;
+    height: 12px;
+    opacity: 0;
+    transform: scale(0.6);
+    transition: opacity 0.16s ease, transform 0.16s ease;
+  }
+
+  li.item.done .check {
+    background: linear-gradient(135deg, var(--accent), var(--accent-2));
+    border-color: transparent;
+  }
+
+  li.item.done .check svg { opacity: 1; transform: scale(1); }
+
+  .label {
+    flex: 1;
+    min-width: 0;
+    font-size: 15px;
+    line-height: 1.45;
+    word-break: break-word;
+    transition: color 0.15s ease;
+  }
+
+  li.item.done .label {
+    color: var(--muted);
+    text-decoration: line-through;
+    text-decoration-thickness: 1.5px;
+  }
+
+  .del {
+    flex: none;
+    border: none;
+    background: transparent;
+    color: var(--muted);
+    cursor: pointer;
+    width: 32px;
+    height: 32px;
+    border-radius: 10px;
+    display: grid;
+    place-items: center;
+    opacity: 0;
+    transition: opacity 0.15s ease, color 0.15s ease, background 0.15s ease;
+  }
+
+  li.item:hover .del,
+  li.item:focus-within .del,
+  .del:focus-visible { opacity: 1; }
+
+  .del:hover { color: var(--danger); background: rgba(194, 96, 90, 0.12); }
+
+  /* ---------- 列表项：优先级圆点 ---------- */
+  .prio-btn {
+    flex: none;
+    width: 20px;
+    height: 20px;
+    padding: 0;
+    border: none;
+    border-radius: 50%;
+    background: transparent;
+    cursor: pointer;
+    display: grid;
+    place-items: center;
+    transition: transform 0.14s ease, background 0.15s ease;
+  }
+
+  .prio-btn:hover { background: var(--accent-soft); transform: scale(1.12); }
+
+  .prio-btn .swatch {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: transparent;
+    border: 1.5px dashed var(--muted);
+    transition: background 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+  }
+
+  li.item[data-prio="low"] .prio-btn .swatch {
+    background: var(--green);
+    border: 1.5px solid var(--green);
+  }
+
+  li.item[data-prio="medium"] .prio-btn .swatch {
+    background: var(--amber);
+    border: 1.5px solid var(--amber);
+  }
+
+  li.item[data-prio="high"] .prio-btn .swatch {
+    background: var(--danger);
+    border: 1.5px solid var(--danger);
+  }
+
+  /* ---------- 列表项：截止日期徽标 ---------- */
+  .due-badge {
+    flex: none;
+    border: none;
+    font-family: inherit;
+    font-size: 11.5px;
+    line-height: 1;
+    padding: 5px 9px;
+    border-radius: 999px;
+    cursor: pointer;
+    white-space: nowrap;
+    color: var(--muted);
+    background: var(--accent-soft);
+    transition: color 0.15s ease, background 0.15s ease, transform 0.14s ease;
+  }
+
+  .due-badge:hover { transform: translateY(-1px); }
+
+  .due-badge.is-soon {
+    color: var(--due-soon-text);
+    background: var(--due-soon-bg);
+  }
+
+  .due-badge.is-today {
+    color: var(--due-today-text);
+    font-weight: 600;
+    background: var(--due-today-bg);
+  }
+
+  .due-badge.is-overdue {
+    color: #fff;
+    font-weight: 600;
+    background: var(--due-overdue-bg);
+  }
+
+  li.item.done .due-badge {
+    color: var(--muted);
+    font-weight: 400;
+    background: var(--accent-soft);
+  }
+
+  /* 没有截止日期时的“＋日期”入口，悬停/聚焦时出现 */
+  .due-add {
+    flex: none;
+    border: none;
+    background: transparent;
+    color: var(--muted);
+    font-family: inherit;
+    font-size: 11.5px;
+    line-height: 1;
+    padding: 5px 9px;
+    border-radius: 999px;
+    cursor: pointer;
+    white-space: nowrap;
+    opacity: 0;
+    transition: opacity 0.15s ease, color 0.15s ease, background 0.15s ease;
+  }
+
+  li.item:hover .due-add,
+  li.item:focus-within .due-add,
+  .due-add:focus-visible { opacity: 1; }
+
+  .due-add:hover { color: var(--accent); background: var(--accent-soft); }
+
+  li.item.is-overdue .label { color: var(--overdue-text); }
+
+  li.item.done.is-overdue .label { color: var(--muted); }
+
+  .due-edit {
+    flex: none;
+    font: inherit;
+    font-size: 12.5px;
+    color: var(--text);
+    background: var(--card);
+    border: 1.5px solid var(--accent);
+    border-radius: 999px;
+    padding: 4px 8px;
+    outline: none;
+    color-scheme: inherit;
+  }
+
+  .empty {
+    text-align: center;
+    padding: 38px 24px 44px;
+    color: var(--muted);
+    font-size: 14px;
+  }
+
+  .empty .emoji { font-size: 40px; display: block; margin-bottom: 10px; }
+
+  footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 14px 24px 20px;
+    border-top: 1px solid var(--line);
+    font-size: 13px;
+    color: var(--muted);
+  }
+
+  footer { gap: 10px; }
+
+  footer strong { color: var(--accent); font-weight: 600; }
+
+  footer .overdue { color: var(--danger); }
+  footer .overdue strong { color: var(--danger); }
+
+  /* ---------- 底部提示条（撤销删除） ---------- */
+  .toast {
+    position: fixed;
+    left: 50%;
+    bottom: 26px;
+    z-index: 30;
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    max-width: min(92vw, 460px);
+    padding: 11px 12px 11px 18px;
+    border-radius: 14px;
+    font-size: 13.5px;
+    color: var(--toast-text);
+    background: var(--toast-bg);
+    box-shadow: 0 16px 38px rgba(20, 22, 26, 0.3);
+    transform: translate(-50%, 0);
+    animation: toastIn 0.26s cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+
+  .toast[hidden] { display: none; }
+
+  @keyframes toastIn {
+    from { opacity: 0; transform: translate(-50%, 14px); }
+    to   { opacity: 1; transform: translate(-50%, 0); }
+  }
+
+  .toast-msg {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .toast-action {
+    flex: none;
+    padding: 5px 12px;
+    border: 1px solid currentColor;
+    border-radius: 999px;
+    font-family: inherit;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    color: var(--toast-action);
+    background: transparent;
+    transition: background 0.15s ease, color 0.15s ease, transform 0.14s ease;
+  }
+
+  .toast-action:hover {
+    background: var(--toast-action);
+    color: var(--toast-bg);
+  }
+
+  .toast-action:active { transform: scale(0.95); }
+
+  /* 键盘操作时的统一焦点环 */
+  button:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  .hidden { display: none !important; }
+
+  /* “清除已完成”的二次确认态 */
+  .clear.confirming {
+    color: var(--danger);
+    background: rgba(194, 96, 90, 0.12);
+    font-weight: 600;
+  }
+
+  /* 触屏设备没有 hover，操作按钮需要常驻可见 */
+  @media (hover: none) {
+    .del,
+    .due-add { opacity: 0.8; }
+  }
+
+  /* 尊重系统的“减少动态效果”偏好 */
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.001ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.001ms !important;
+    }
+  }
+
+  @media (max-width: 420px) {
+    header { padding: 22px 18px 14px; }
+    .composer { padding: 0 18px; }
+    .toolbar { padding: 14px 18px 8px; }
+    footer { padding: 12px 18px 18px; }
+    .toast { bottom: 14px; gap: 10px; padding: 10px 10px 10px 14px; }
+  }
+</style>
+</head>
+<body>
+  <main class="app">
+    <header>
+      <div class="head-row">
+        <h1><span class="dot"></span>我的待办</h1>
+        <button class="theme-btn" id="themeBtn" type="button">🌗</button>
+      </div>
+      <p class="sub">设置优先级与截止日期 · 数据自动保存在本地</p>
+      <div
+        class="progress"
+        id="progress"
+        role="progressbar"
+        aria-label="完成进度"
+        aria-valuemin="0"
+        aria-valuemax="100"
+        aria-valuenow="0"
+      >
+        <span class="progress-fill" id="progressFill"></span>
+      </div>
+    </header>
+
+    <form class="composer" id="composer" autocomplete="off">
+      <input
+        id="input"
+        type="text"
+        placeholder="添加一个新的待办事项…"
+        maxlength="200"
+        aria-label="新的待办事项"
+      />
+      <button type="submit" id="addBtn" title="添加" aria-label="添加待办">+</button>
+    </form>
+
+    <div class="meta-row">
+      <div class="prio-group" role="group" aria-label="优先级">
+        <button type="button" class="prio-chip active" data-prio="none" aria-pressed="true">
+          <span class="swatch"></span>无
+        </button>
+        <button type="button" class="prio-chip" data-prio="low" aria-pressed="false">
+          <span class="swatch"></span>低
+        </button>
+        <button type="button" class="prio-chip" data-prio="medium" aria-pressed="false">
+          <span class="swatch"></span>中
+        </button>
+        <button type="button" class="prio-chip" data-prio="high" aria-pressed="false">
+          <span class="swatch"></span>高
+        </button>
+      </div>
+      <label class="due-field">
+        <span>截止</span>
+        <input type="date" id="dueInput" aria-label="截止日期（可选）" />
+      </label>
+    </div>
+
+    <div class="toolbar">
+      <div class="filters" role="group" aria-label="筛选待办">
+        <button data-filter="all" class="active" type="button" aria-pressed="true">全部</button>
+        <button data-filter="active" type="button" aria-pressed="false">未完成</button>
+        <button data-filter="done" type="button" aria-pressed="false">已完成</button>
+      </div>
+      <span class="spacer"></span>
+      <button class="clear" id="clearDone" type="button">清除已完成</button>
+    </div>
+
+    <ul class="list" id="list" aria-label="待办列表"></ul>
+
+    <div class="empty" id="empty">
+      <span class="emoji" id="emptyEmoji" aria-hidden="true">🌿</span>
+      <span id="emptyText">还没有待办，添加第一条吧</span>
+    </div>
+
+    <footer>
+      <span role="status" aria-live="polite">剩余 <strong id="left">0</strong> 项</span>
+      <span class="overdue hidden" id="overdueInfo">逾期 <strong id="overdueCount">0</strong> 项</span>
+      <span id="total">共 0 项</span>
+    </footer>
+  </main>
+
+  <div class="toast" id="toast" hidden>
+    <span class="toast-msg" id="toastMsg" role="status" aria-live="polite"></span>
+    <button class="toast-action" id="toastUndo" type="button">撤销</button>
+  </div>
+
+<script>
+(function () {
+  "use strict";
+
+  var STORE_KEY = "todo.items.v1";
+  var THEME_KEY = "todo.theme.v1";
+  /* 撤消有效期：5 秒内可一键恢复刚才删掉的内容 */
+  var UNDO_MS = 5000;
+
+  var listEl   = document.getElementById("list");
+  var emptyEl  = document.getElementById("empty");
+  var inputEl  = document.getElementById("input");
+  var formEl   = document.getElementById("composer");
+  var addBtn   = document.getElementById("addBtn");
+  var leftEl   = document.getElementById("left");
+  var totalEl  = document.getElementById("total");
+  var clearBtn = document.getElementById("clearDone");
+  var dueInput = document.getElementById("dueInput");
+  var overdueInfo = document.getElementById("overdueInfo");
+  var overdueCountEl = document.getElementById("overdueCount");
+  var emptyEmoji = document.getElementById("emptyEmoji");
+  var emptyText  = document.getElementById("emptyText");
+  var filterBtns = Array.prototype.slice.call(
+    document.querySelectorAll(".filters button")
+  );
+  var prioChips = Array.prototype.slice.call(
+    document.querySelectorAll(".prio-chip")
+  );
+  var themeBtn  = document.getElementById("themeBtn");
+  var progressEl = document.getElementById("progress");
+  var progressFill = document.getElementById("progressFill");
+  var toastEl   = document.getElementById("toast");
+  var toastMsg  = document.getElementById("toastMsg");
+  var toastUndo = document.getElementById("toastUndo");
+
+  var todos = [];
+  var filter = "all";
+  /* 记录刚刚新增的条目 id，只给它播放入场动画 */
+  var lastAddedId = null;
+  /* 当前可撤消的删除操作（同一时间只保留一个） */
+  var undoAction = null;
+  var toastTimer = null;
+  var themeMode = "auto";
+
+  /* ---------- 存储 ---------- */
+  function load() {
+    try {
+      var raw = localStorage.getItem(STORE_KEY);
+      var parsed = raw ? JSON.parse(raw) : [];
+      if (Array.isArray(parsed)) {
+        todos = parsed
+          .filter(function (t) { return t && typeof t.text === "string"; })
+          .map(normalize);
+      }
+    } catch (e) {
+      todos = [];
+    }
+  }
+
+  function save() {
+    try {
+      localStorage.setItem(STORE_KEY, JSON.stringify(todos));
+    } catch (e) { /* 忽略隐私模式等导致的写入失败 */ }
+  }
+
+  function uid() {
+    return Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+  }
+
+  /* ---------- 数据规范化（含旧数据兼容） ---------- */
+  var PRIORITY_ORDER = [null, "low", "medium", "high"];
+  var PRIORITY_LABEL = { low: "低", medium: "中", high: "高" };
+
+  function normalize(t) {
+    return {
+      id: t.id || uid(),
+      text: typeof t.text === "string" ? t.text : "",
+      done: !!t.done,
+      createdAt: t.createdAt || Date.now(),
+      priority:
+        t.priority === "low" || t.priority === "medium" || t.priority === "high"
+          ? t.priority
+          : null,
+      due: isDateKey(t.due) ? t.due : null
+    };
+  }
+
+  /* ---------- 日期工具 ---------- */
+  function pad2(n) { return (n < 10 ? "0" : "") + n; }
+
+  function dateKey(d) {
+    return d.getFullYear() + "-" + pad2(d.getMonth() + 1) + "-" + pad2(d.getDate());
+  }
+
+  function todayKey() { return dateKey(new Date()); }
+
+  /* 必须是真的存在的日期（过滤 2025-13-99 这类） */
+  function isDateKey(s) {
+    if (typeof s !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
+    return dateKey(parseDateKey(s)) === s;
+  }
+
+  function parseDateKey(s) {
+    var p = s.split("-");
+    return new Date(parseInt(p[0], 10), parseInt(p[1], 10) - 1, parseInt(p[2], 10));
+  }
+
+  /* 按“日历天”算差值，自动躲开夏令时造成的 23/25 小时 */
+  function dayDiff(fromKey, toKey) {
+    return Math.round(
+      (parseDateKey(toKey).getTime() - parseDateKey(fromKey).getTime()) / 86400000
+    );
+  }
+
+  function isOverdue(todo) {
+    return !todo.done && !!todo.due && dayDiff(todayKey(), todo.due) < 0;
+  }
+
+  function dueText(diff, key) {
+    if (diff < 0) return "逾期 " + Math.abs(diff) + " 天";
+    if (diff === 0) return "今天截止";
+    if (diff === 1) return "明天截止";
+    if (diff <= 6) return diff + " 天后";
+    var d = parseDateKey(key);
+    var prefix = d.getFullYear() === new Date().getFullYear() ? "" : d.getFullYear() + "年";
+    return prefix + (d.getMonth() + 1) + "月" + d.getDate() + "日";
+  }
+
+  /* 返回 { text, state }；state 用于给徒标上色 */
+  function dueMeta(todo) {
+    if (!todo.due) return null;
+    var diff = dayDiff(todayKey(), todo.due);
+    var state = "";
+    if (!todo.done) {
+      if (diff < 0) state = "is-overdue";
+      else if (diff === 0) state = "is-today";
+      else if (diff <= 2) state = "is-soon";
+    }
+    return { text: dueText(diff, todo.due), state: state, diff: diff, key: todo.due };
+  }
+
+  /* ---------- 操作 ---------- */
+  function addTodo(text, priority, due) {
+    text = text.trim();
+    if (!text) return;
+    var item = normalize({
+      id: uid(),
+      text: text,
+      done: false,
+      createdAt: Date.now(),
+      priority: priority,
+      due: due
+    });
+    todos.unshift(item);
+    lastAddedId = item.id;
+    /* 在“已完成”筛选下新增会看不到，自动切回全部 */
+    if (filter === "done") applyFilter("all");
+    save();
+    render();
+  }
+
+  function findTodo(id) {
+    var found = null;
+    todos.forEach(function (t) { if (t.id === id) found = t; });
+    return found;
+  }
+
+  /* 统一入口：合并字段 -> 校验 -> 持久化 -> 渲染 */
+  function updateTodo(id, patch) {
+    todos = todos.map(function (t) {
+      if (t.id !== id) return t;
+      var merged = normalize(t);
+      Object.keys(patch).forEach(function (key) { merged[key] = patch[key]; });
+      return normalize(merged);
+    });
+    save();
+    render();
+  }
+
+  function toggleTodo(id) {
+    var target = findTodo(id);
+    if (target) updateTodo(id, { done: !target.done });
+  }
+
+  /* 点击优先级圆点：无 -> 低 -> 中 -> 高 -> 无 */
+  function cyclePriority(id) {
+    var target = findTodo(id);
+    if (!target) return;
+    var idx = PRIORITY_ORDER.indexOf(target.priority);
+    updateTodo(id, { priority: PRIORITY_ORDER[(idx + 1) % PRIORITY_ORDER.length] });
+  }
+
+  function removeTodo(id, node) {
+    var index = -1;
+    todos.forEach(function (t, i) { if (t.id === id) index = i; });
+    if (index < 0) return;
+
+    var removed = todos[index];
+    todos = todos.filter(function (t) { return t.id !== id; });
+    save();
+
+    /* 记住它原来的位置，撤销时放回去 */
+    offerUndo(
+      "已删除「" + ellipsis(removed.text) + "」",
+      function () {
+        var next = todos.slice();
+        next.splice(Math.min(index, next.length), 0, removed);
+        todos = next;
+        save();
+        render();
+      }
+    );
+
+    if (node && node.parentNode) {
+      // 动画与兜底计时器只允许触发一次渲染
+      var finished = false;
+      var finish = function () {
+        if (finished) return;
+        finished = true;
+        render();
+      };
+      node.classList.add("removing");
+      node.addEventListener("animationend", finish, { once: true });
+      // 兜底：减少动态效果或动画被取消时也能刷新
+      setTimeout(finish, 260);
+    } else {
+      render();
+    }
+  }
+
+  var clearTimer = null;
+
+  function resetClearBtn() {
+    clearTimeout(clearTimer);
+    clearBtn.classList.remove("confirming");
+    clearBtn.textContent = "清除已完成";
+    clearBtn.removeAttribute("data-confirm");
+  }
+
+  /* 两步确认，避免误删全部已完成条目 */
+  function clearCompleted() {
+    if (!todos.some(function (t) { return t.done; })) return;
+
+    if (clearBtn.getAttribute("data-confirm") !== "1") {
+      clearBtn.setAttribute("data-confirm", "1");
+      clearBtn.classList.add("confirming");
+      clearBtn.textContent = "再点一次确认";
+      clearTimeout(clearTimer);
+      clearTimer = setTimeout(resetClearBtn, 2600);
+      return;
+    }
+
+    resetClearBtn();
+
+    var removed = [];
+    todos.forEach(function (t, i) {
+      if (t.done) removed.push({ todo: t, index: i });
+    });
+    todos = todos.filter(function (t) { return !t.done; });
+    save();
+    offerUndo("已清除 " + removed.length + " 项已完成", function () {
+      var next = todos.slice();
+      removed.forEach(function (p) {
+        next.splice(Math.min(p.index, next.length), 0, p.todo);
+      });
+      todos = next;
+      save();
+      render();
+    });
+    render();
+  }
+
+  /* ---------- 底部提示条 ---------- */
+  function ellipsis(text) {
+    var s = String(text);
+    return s.length > 14 ? s.slice(0, 13) + "…" : s;
+  }
+
+  /* 同一时间只保留一个可撤销动作，新的删除会结束上一个 */
+  function offerUndo(message, undo) {
+    undoAction = undo;
+    toastMsg.textContent = message;
+    toastEl.hidden = false;
+    toastEl.style.animation = "none";
+    void toastEl.offsetWidth;   /* 重新触发入场动画 */
+    toastEl.style.animation = "";
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(hideToast, UNDO_MS);
+  }
+
+  function hideToast() {
+    clearTimeout(toastTimer);
+    toastEl.hidden = true;
+    undoAction = null;
+  }
+
+  toastUndo.addEventListener("click", function () {
+    var action = undoAction;
+    hideToast();
+    if (action) action();
+  });
+
+  /* ---------- 渲染 ---------- */
+  function visibleTodos() {
+    if (filter === "active") return todos.filter(function (t) { return !t.done; });
+    if (filter === "done")   return todos.filter(function (t) { return t.done; });
+    return todos;
+  }
+
+  function render() {
+    var items = visibleTodos();
+
+    listEl.innerHTML = "";
+    items.forEach(function (todo) {
+      listEl.appendChild(buildItem(todo));
+    });
+
+    var doneCount = todos.filter(function (t) { return t.done; }).length;
+    var leftCount = todos.length - doneCount;
+    var overdueNum = todos.filter(isOverdue).length;
+
+    leftEl.textContent  = String(leftCount);
+    totalEl.textContent = "共 " + todos.length + " 项" +
+      (doneCount ? " · 已完成 " + doneCount : "");
+
+    overdueInfo.classList.toggle("hidden", overdueNum === 0);
+    overdueCountEl.textContent = String(overdueNum);
+
+    emptyEl.classList.toggle("hidden", items.length !== 0);
+    if (items.length === 0) {
+      emptyEmoji.textContent = todos.length === 0 ? "🌿" : "✨";
+      emptyText.textContent =
+        todos.length === 0 ? "还没有待办，添加第一条吧" : "这里空空如也";
+    }
+
+    addBtn.disabled = inputEl.value.trim().length === 0;
+
+    /* 进度条 + 标签页标题跟随剩余数量 */
+    var percent = todos.length ? Math.round((doneCount / todos.length) * 100) : 0;
+    progressFill.style.width = percent + "%";
+    progressEl.setAttribute("aria-valuenow", String(percent));
+    progressEl.setAttribute(
+      "aria-valuetext",
+      "已完成 " + doneCount + " / " + todos.length + " 项"
+    );
+    document.title = (leftCount ? "(" + leftCount + ") " : "") + "我的待办";
+
+    /* 入场动画只在本次渲染生效 */
+    lastAddedId = null;
+  }
+
+  var CHECK_SVG =
+    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" ' +
+    'stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round" ' +
+    'aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>';
+
+  function buildItem(todo) {
+    var meta = dueMeta(todo);
+
+    var li = document.createElement("li");
+    li.className = "item" + (todo.done ? " done" : "") +
+      (isOverdue(todo) ? " is-overdue" : "") +
+      (todo.id === lastAddedId ? " is-new" : "");
+    li.dataset.id = todo.id;
+    if (todo.priority) li.dataset.prio = todo.priority;
+
+    var check = document.createElement("button");
+    check.type = "button";
+    check.className = "check";
+    check.setAttribute("role", "checkbox");
+    check.setAttribute("aria-checked", todo.done ? "true" : "false");
+    check.setAttribute("aria-label", todo.done ? "标记为未完成" : "标记为已完成");
+    check.title = todo.done ? "标记为未完成" : "标记为已完成";
+    check.innerHTML = CHECK_SVG;
+    check.addEventListener("click", function () { toggleTodo(todo.id); });
+
+    var prio = document.createElement("button");
+    prio.type = "button";
+    prio.className = "prio-btn";
+    prio.title = "优先级：" + (PRIORITY_LABEL[todo.priority] || "无") + "（点击切换）";
+    prio.setAttribute("aria-label", prio.title);
+    var swatch = document.createElement("span");
+    swatch.className = "swatch";
+    prio.appendChild(swatch);
+    prio.addEventListener("click", function () { cyclePriority(todo.id); });
+
+    var label = document.createElement("span");
+    label.className = "label";
+    label.textContent = todo.text;
+    label.title = todo.text + "（双击可编辑）";
+    label.addEventListener("dblclick", function () { startEdit(li, todo); });
+
+    var dueBadge = null;
+    if (meta) {
+      dueBadge = document.createElement("button");
+      dueBadge.type = "button";
+      dueBadge.className = "due-badge" + (meta.state ? " " + meta.state : "");
+      dueBadge.textContent = meta.text;
+      dueBadge.title = "截止 " + meta.key + "（点击修改）";
+      dueBadge.setAttribute("aria-label", dueBadge.title);
+      dueBadge.addEventListener("click", function () { startDueEdit(li, todo); });
+    } else {
+      dueBadge = document.createElement("button");
+      dueBadge.type = "button";
+      dueBadge.className = "due-add";
+      dueBadge.textContent = "＋日期";
+      dueBadge.title = "设置截止日期";
+      dueBadge.setAttribute("aria-label", "为这条待办设置截止日期");
+      dueBadge.addEventListener("click", function () { startDueEdit(li, todo); });
+    }
+
+    var del = document.createElement("button");
+    del.type = "button";
+    del.className = "del";
+    del.title = "删除";
+    del.setAttribute("aria-label", "删除这条待办");
+    del.innerHTML =
+      '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" ' +
+      'stroke="currentColor" stroke-width="2" stroke-linecap="round" ' +
+      'stroke-linejoin="round" aria-hidden="true">' +
+      '<path d="M3 6h18"/><path d="M8 6V4h8v2"/>' +
+      '<path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6M14 11v6"/></svg>';
+    del.addEventListener("click", function () { removeTodo(todo.id, li); });
+
+    li.appendChild(check);
+    li.appendChild(prio);
+    li.appendChild(label);
+    li.appendChild(dueBadge);
+    li.appendChild(del);
+    return li;
+  }
+
+  /* 双击内联编辑 */
+  function startEdit(li, todo) {
+    if (li.querySelector(".edit-input")) return;
+
+    var input = document.createElement("input");
+    input.className = "edit-input";
+    input.value = todo.text;
+    input.maxLength = 200;
+    input.style.cssText =
+      "flex:1;min-width:0;font:inherit;font-size:15px;color:inherit;" +
+      "background:var(--card);border:1.5px solid var(--accent);" +
+      "border-radius:10px;padding:6px 10px;outline:none;";
+
+    var label = li.querySelector(".label");
+    li.replaceChild(input, label);
+    input.focus();
+    input.setSelectionRange(input.value.length, input.value.length);
+
+    var finished = false;
+
+    function commit(saveIt) {
+      if (finished) return;
+      finished = true;
+      var value = input.value.trim();
+      if (saveIt && value) {
+        updateTodo(todo.id, { text: value });
+      } else {
+        render();
+      }
+    }
+
+    input.addEventListener("keydown", function (e) {
+      if (e.key === "Enter")  { e.preventDefault(); commit(true); }
+      if (e.key === "Escape") { e.preventDefault(); commit(false); }
+    });
+    input.addEventListener("blur", function () { commit(true); });
+  }
+
+  /* 行内编辑截止日期（再次点击徒标，清空即取消日期） */
+  function startDueEdit(li, todo) {
+    if (li.querySelector(".due-edit")) return;
+
+    var input = document.createElement("input");
+    input.type = "date";
+    input.className = "due-edit";
+    input.value = todo.due || "";
+    input.setAttribute("aria-label", "截止日期");
+
+    var target = li.querySelector(".due-badge") || li.querySelector(".due-add");
+    li.replaceChild(input, target);
+    input.focus();
+    if (typeof input.showPicker === "function") {
+      try { input.showPicker(); } catch (e) { /* 部分浏览器要求用户手势，忽略 */ }
+    }
+
+    var finished = false;
+
+    function commit(saveIt) {
+      if (finished) return;
+      finished = true;
+      if (saveIt) {
+        updateTodo(todo.id, { due: input.value || null });
+      } else {
+        render();
+      }
+    }
+
+    input.addEventListener("change", function () { commit(true); });
+    input.addEventListener("keydown", function (e) {
+      if (e.key === "Enter")  { e.preventDefault(); commit(true); }
+      if (e.key === "Escape") { e.preventDefault(); commit(false); }
+    });
+    input.addEventListener("blur", function () { commit(true); });
+  }
+
+  function setActivePrio(value) {
+    prioChips.forEach(function (chip) {
+      var on = chip.dataset.prio === value;
+      chip.classList.toggle("active", on);
+      chip.setAttribute("aria-pressed", on ? "true" : "false");
+    });
+  }
+
+  /* ---------- 主题 ---------- */
+  var THEME_LABEL = { auto: "跟随系统", light: "浅色", dark: "深色" };
+  var THEME_ICON  = { auto: "🌗", light: "☀️", dark: "🌙" };
+  var THEME_ORDER = ["auto", "light", "dark"];
+
+  function systemDark() {
+    return window.matchMedia("(prefers-color-scheme: dark)").matches;
+  }
+
+  function applyTheme() {
+    var dark = themeMode === "dark" || (themeMode === "auto" && systemDark());
+    document.documentElement.dataset.theme = dark ? "dark" : "light";
+    themeBtn.textContent = THEME_ICON[themeMode];
+    themeBtn.title = "主题：" + THEME_LABEL[themeMode] + "（点击切换）";
+    themeBtn.setAttribute("aria-label", themeBtn.title);
+  }
+
+  function setTheme(mode) {
+    themeMode = mode;
+    try { localStorage.setItem(THEME_KEY, mode); } catch (e) { /* 忽略 */ }
+    applyTheme();
+  }
+
+  function loadTheme() {
+    var saved = null;
+    try { saved = localStorage.getItem(THEME_KEY); } catch (e) { /* 忽略 */ }
+    themeMode = THEME_ORDER.indexOf(saved) >= 0 ? saved : "auto";
+    applyTheme();
+  }
+
+  themeBtn.addEventListener("click", function () {
+    setTheme(THEME_ORDER[(THEME_ORDER.indexOf(themeMode) + 1) % THEME_ORDER.length]);
+  });
+
+  /* 只在“跟随系统”下监听系统切换 */
+  var mq = window.matchMedia("(prefers-color-scheme: dark)");
+  var onSystemThemeChange = function () { if (themeMode === "auto") applyTheme(); };
+  if (typeof mq.addEventListener === "function") {
+    mq.addEventListener("change", onSystemThemeChange);
+  } else if (typeof mq.addListener === "function") {
+    mq.addListener(onSystemThemeChange);
+  }
+
+  /* ⌨️ “/” 或 “n” 快速聚焦输入框 */
+  document.addEventListener("keydown", function (e) {
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    if (e.key !== "/" && e.key !== "n" && e.key !== "N") return;
+    var el = document.activeElement;
+    var tag = el && el.tagName;
+    if (tag === "INPUT" || tag === "TEXTAREA" || (el && el.isContentEditable)) return;
+    e.preventDefault();
+    inputEl.focus();
+  });
+
+  /* 只同步筛选按钮状态，不触发渲染 */
+  function applyFilter(value) {
+    filter = value;
+    filterBtns.forEach(function (btn) {
+      var on = btn.dataset.filter === value;
+      btn.classList.toggle("active", on);
+      btn.setAttribute("aria-pressed", on ? "true" : "false");
+    });
+  }
+
+  function setFilter(value) {
+    applyFilter(value);
+    render();
+  }
+
+  /* ---------- 事件绑定 ---------- */
+  formEl.addEventListener("submit", function (e) {
+    e.preventDefault();
+    var active = document.querySelector(".prio-chip.active");
+    var priority = active && active.dataset.prio !== "none" ? active.dataset.prio : null;
+
+    addTodo(inputEl.value, priority, dueInput.value || null);
+
+    inputEl.value = "";
+    dueInput.value = "";
+    setActivePrio("none");
+    addBtn.disabled = true;
+    inputEl.focus();
+  });
+
+  prioChips.forEach(function (chip) {
+    chip.addEventListener("click", function () { setActivePrio(chip.dataset.prio); });
+  });
+
+  inputEl.addEventListener("input", function () {
+    addBtn.disabled = inputEl.value.trim().length === 0;
+  });
+
+  /* Esc：一键清空输入框、截止日期与优先级选择 */
+  inputEl.addEventListener("keydown", function (e) {
+    if (e.key !== "Escape") return;
+    if (!inputEl.value && !dueInput.value) return;
+    inputEl.value = "";
+    dueInput.value = "";
+    setActivePrio("none");
+    addBtn.disabled = true;
+  });
+
+  filterBtns.forEach(function (btn) {
+    btn.addEventListener("click", function () { setFilter(btn.dataset.filter); });
+  });
+
+  clearBtn.addEventListener("click", clearCompleted);
+
+  /* 跨天时重新计算“逾期/今天”状态 */
+  function refreshIfNeeded() {
+    if (!document.hidden) render();
+  }
+  document.addEventListener("visibilitychange", refreshIfNeeded);
+  window.addEventListener("focus", refreshIfNeeded);
+
+  /* ---------- 启动 ---------- */
+  loadTheme();
+  load();
+  render();
+  addBtn.disabled = true;
+  inputEl.focus();
+})();
+</script>
+</body>
+</html>

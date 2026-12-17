@@ -4,23 +4,23 @@ import { Button } from "@/components/ui/button"
 
 const suggestions = [
   {
-    label: "Tell me a story",
-    prompt:
-      "Tell me a short story. Format it in rich markdown: a title heading, a blockquote, a bulleted list, a table, and some bold and italic text.",
+    label: "查看工作区文件",
+    prompt: "帮我查看一下当前工作区里有哪些文件，并读取 README.md 总结一下。",
   },
   {
-    label: "What's new in Next.js",
+    label: "做一个待办网页",
     prompt:
-      "Search the web for the latest Next.js release and summarize what's new.",
+      "帮我在工作区创建一个美观的 todo.html 单页应用，支持添加、勾选和删除待办事项。",
   },
   {
-    label: "Look up a repo",
-    prompt: "What are the GitHub stats for vercel/next.js?",
+    label: "写一份学习计划",
+    prompt:
+      "帮我在工作区的 notes/agent-plan.md 里写一份 7 天 AI Agent 入门学习计划，用表格和清单排版。",
   },
   {
-    label: "Plan a dinner",
+    label: "写并运行脚本（体验审批）",
     prompt:
-      "Help me plan a birthday dinner — ask me a few clarifying questions first, then suggest a menu.",
+      "帮我在工作区创建一个 demo.js 打印 1 到 5 的平方，然后用 node 命令运行它看看输出。",
   },
 ]
 

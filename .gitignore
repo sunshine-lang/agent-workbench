@@ -35,6 +35,9 @@ pnpm-debug.log*
 # claude code
 .claude/settings.local.json
 
+# local agent notes
+.workbuddy/
+
 # typescript
 *.tsbuildinfo
 next-env.d.ts

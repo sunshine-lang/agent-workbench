@@ -1,7 +1,7 @@
 import type { Metadata } from "next"
 
 import { MODELS } from "@/lib/models"
-import { Chat } from "@/components/chat"
+import { Workspace } from "@/components/workspace"
 
 export const metadata: Metadata = {
   title: "Chat",
@@ -10,5 +10,5 @@ export const metadata: Metadata = {
 }
 
 export default function Page() {
-  return <Chat models={MODELS} />
+  return <Workspace models={MODELS} />
 }
