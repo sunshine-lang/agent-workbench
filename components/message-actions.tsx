@@ -31,19 +31,21 @@ export function MessageActions({
 
   return (
     <MessageFooter className="px-0">
-      <MessageAction
-        label={copied ? "Copied" : "Copy"}
-        onClick={() => {
-          navigator.clipboard
-            .writeText(text)
-            .then(() => setCopied(true))
-            .catch(() => {})
-        }}
-      >
-        {copied ? <CheckIcon /> : <CopyIcon />}
-      </MessageAction>
+      {text && (
+        <MessageAction
+          label={copied ? "已复制" : "复制"}
+          onClick={() => {
+            navigator.clipboard
+              .writeText(text)
+              .then(() => setCopied(true))
+              .catch(() => {})
+          }}
+        >
+          {copied ? <CheckIcon /> : <CopyIcon />}
+        </MessageAction>
+      )}
       {onRetry && (
-        <MessageAction label="Retry" onClick={onRetry}>
+        <MessageAction label="重试" onClick={onRetry}>
           <RefreshCcwIcon />
         </MessageAction>
       )}

@@ -1,6 +1,5 @@
 import type { Metadata } from "next"
 
-import { MODELS } from "@/lib/models"
 import { Workspace } from "@/components/workspace"
 
 export const metadata: Metadata = {
@@ -10,5 +9,5 @@ export const metadata: Metadata = {
 }
 
 export default function Page() {
-  return <Workspace models={MODELS} />
+  return <Workspace />
 }

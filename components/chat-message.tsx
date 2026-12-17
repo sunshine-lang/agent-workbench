@@ -1,5 +1,7 @@
 "use client"
 
+import * as React from "react"
+
 import {
   type ChatMessagePart,
   type ChatUIMessage,
@@ -21,8 +23,16 @@ import {
   RunCommandPart,
   WriteFilePart,
 } from "@/components/parts/workspace-tool-part"
+import { CheckIcon, CopyIcon, PencilIcon } from "lucide-react"
+
 import { Bubble, BubbleContent } from "@/components/ui/bubble"
-import { Message, MessageContent } from "@/components/ui/message"
+import { Button } from "@/components/ui/button"
+import { Message, MessageContent, MessageFooter } from "@/components/ui/message"
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip"
 import { Trace } from "@/components/ui/trace"
 
 type StepPart = Extract<
@@ -47,53 +57,23 @@ export function ChatMessage({
   isStreaming = false,
   onRetry,
   onOpenFile,
+  onEdit,
+  canEdit = false,
 }: {
   message: ChatUIMessage
   isStreaming?: boolean
   onRetry?: () => void
   onOpenFile?: (path: string) => void
+  onEdit?: (messageId: string, text: string) => void
+  canEdit?: boolean
 }) {
   if (message.role === "user") {
-    const fileParts = message.parts.filter((part) => part.type === "file")
-    const textContent = message.parts
-      .filter((part) => part.type === "text")
-      .map((part) => part.text)
-      .join("")
-
     return (
-      <Message align="end">
-        <MessageContent>
-          <Bubble align="end" variant="muted">
-            <BubbleContent className="flex flex-col gap-2">
-              {fileParts.length > 0 && (
-                <div className="flex flex-wrap gap-2">
-                  {fileParts.map((part, i) =>
-                    part.mediaType?.startsWith("image/") ? (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img
-                        key={i}
-                        src={part.url}
-                        alt={part.filename ?? "uploaded image"}
-                        className="max-h-48 max-w-64 rounded-xl object-contain"
-                      />
-                    ) : (
-                      <span
-                        key={i}
-                        className="bg-background/70 rounded-lg px-2 py-1 font-mono text-xs"
-                      >
-                        {part.filename ?? "附件"}
-                      </span>
-                    )
-                  )}
-                </div>
-              )}
-              {textContent && (
-                <div className="whitespace-pre-wrap">{textContent}</div>
-              )}
-            </BubbleContent>
-          </Bubble>
-        </MessageContent>
-      </Message>
+      <UserMessage
+        message={message}
+        canEdit={canEdit}
+        onEdit={onEdit}
+      />
     )
   }
 
@@ -255,6 +235,106 @@ function isStepFailed(part: StepPart): boolean {
 }
 
 // Text splits the steps into runs, and each run of steps gets its own Trace.
+function UserMessage({
+  message,
+  canEdit,
+  onEdit,
+}: {
+  message: ChatUIMessage
+  canEdit: boolean
+  onEdit?: (messageId: string, text: string) => void
+}) {
+  const [copied, setCopied] = React.useState(false)
+  const fileParts = message.parts.filter((part) => part.type === "file")
+  const textContent = message.parts
+    .filter((part) => part.type === "text")
+    .map((part) => part.text)
+    .join("")
+
+  React.useEffect(() => {
+    if (!copied) return
+    const timeout = setTimeout(() => setCopied(false), 2000)
+    return () => clearTimeout(timeout)
+  }, [copied])
+
+  return (
+    <Message align="end">
+      <MessageContent>
+        <Bubble align="end" variant="muted">
+          <BubbleContent className="flex flex-col gap-2">
+            {fileParts.length > 0 && (
+              <div className="flex flex-wrap gap-2">
+                {fileParts.map((part, i) =>
+                  part.mediaType?.startsWith("image/") ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      key={i}
+                      src={part.url}
+                      alt={part.filename ?? "uploaded image"}
+                      className="max-h-48 max-w-64 rounded-xl object-contain"
+                    />
+                  ) : (
+                    <span
+                      key={i}
+                      className="bg-background/70 rounded-lg px-2 py-1 font-mono text-xs"
+                    >
+                      {part.filename ?? "附件"}
+                    </span>
+                  )
+                )}
+              </div>
+            )}
+            {textContent && (
+              <div className="whitespace-pre-wrap">{textContent}</div>
+            )}
+          </BubbleContent>
+        </Bubble>
+        <MessageFooter>
+          {textContent && (
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label={copied ? "已复制" : "复制"}
+                    onClick={() => {
+                      navigator.clipboard
+                        .writeText(textContent)
+                        .then(() => setCopied(true))
+                        .catch(() => {})
+                    }}
+                  />
+                }
+              >
+                {copied ? <CheckIcon /> : <CopyIcon />}
+              </TooltipTrigger>
+              <TooltipContent>{copied ? "已复制" : "复制"}</TooltipContent>
+            </Tooltip>
+          )}
+          {canEdit && onEdit && textContent && (
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label="编辑"
+                    onClick={() => onEdit(message.id, textContent)}
+                  />
+                }
+              >
+                <PencilIcon />
+              </TooltipTrigger>
+              <TooltipContent>编辑</TooltipContent>
+            </Tooltip>
+          )}
+        </MessageFooter>
+      </MessageContent>
+    </Message>
+  )
+}
+
 function groupParts(parts: ChatMessagePart[]) {
   return mergeTextParts(parts).reduce<(TextMessagePart | StepPart[])[]>(
     (blocks, part) => {
@@ -286,7 +366,8 @@ function isStepPart(part: ChatMessagePart): part is StepPart {
   if (
     part.type === "tool-ask_user" ||
     part.type === "tool-delete_file" ||
-    part.type === "tool-run_command"
+    part.type === "tool-run_command" ||
+    (part.type === "tool-web_search" && part.state === "input-available")
   ) {
     return part.state === "output-available"
   }

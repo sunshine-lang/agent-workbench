@@ -5,22 +5,23 @@ import {
   ArrowUpIcon,
   AtSignIcon,
   ChevronDownIcon,
-  Code2Icon,
   FileTextIcon,
   LightbulbIcon,
   PaperclipIcon,
-  PenToolIcon,
   PlusIcon,
   ShieldAlertIcon,
   ShieldCheckIcon,
-  SparklesIcon,
   SquareIcon,
+  ZapIcon,
   UploadIcon,
   XIcon,
 } from "lucide-react"
 
 import { type GatewayModel, type ThinkingMode } from "@/lib/models"
-import { ROLE_PRESETS } from "@/lib/settings"
+import {
+  PERMISSION_MODES,
+  type PermissionMode,
+} from "@/lib/permissions"
 import { type ChatUsageMetadata } from "@/tools"
 import { ContextMeter } from "@/components/context-meter"
 import { ModelSelect } from "@/components/model-select"
@@ -35,7 +36,6 @@ import {
   DropdownMenuLabel,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
-  DropdownMenuSeparator,
   DropdownMenuShortcut,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
@@ -95,14 +95,6 @@ const TEXT_EXTENSIONS = new Set([
   "ini",
 ])
 
-const ROLE_ICONS: Record<string, React.ComponentType<{ className?: string }>> =
-  {
-    workbench: SparklesIcon,
-    frontend: Code2Icon,
-    writer: PenToolIcon,
-    reviewer: ShieldCheckIcon,
-  }
-
 function formatBytes(bytes: number) {
   if (bytes < 1024) return `${bytes} B`
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
@@ -146,10 +138,8 @@ export function PromptForm({
   onModelChange,
   thinkingMode = "auto",
   onThinkingModeChange,
-  roleId = "workbench",
-  onRoleChange,
-  requireEditApproval = false,
-  onRequireEditApprovalChange,
+  permissionMode = "assist",
+  onPermissionModeChange,
   planMode = false,
   onPlanModeChange,
   isBusy,
@@ -158,6 +148,7 @@ export function PromptForm({
   onAttachedFilesChange,
   contextUsage,
   contextLimit = 128_000,
+  seed,
   onSubmit,
   onStop,
 }: {
@@ -166,10 +157,8 @@ export function PromptForm({
   onModelChange: (model: string) => void
   thinkingMode?: ThinkingMode
   onThinkingModeChange?: (mode: ThinkingMode) => void
-  roleId?: string
-  onRoleChange?: (roleId: string) => void
-  requireEditApproval?: boolean
-  onRequireEditApprovalChange?: (require: boolean) => void
+  permissionMode?: PermissionMode
+  onPermissionModeChange?: (mode: PermissionMode) => void
   planMode?: boolean
   onPlanModeChange?: (plan: boolean) => void
   isBusy: boolean
@@ -178,6 +167,7 @@ export function PromptForm({
   onAttachedFilesChange?: (files: string[]) => void
   contextUsage?: ChatUsageMetadata
   contextLimit?: number
+  seed?: { key: number; text: string } | null
   onSubmit: (
     text: string,
     workspaceFiles: string[],
@@ -196,6 +186,12 @@ export function PromptForm({
   const [dragging, setDragging] = React.useState(false)
 
   const textareaRef = React.useRef<HTMLTextAreaElement>(null)
+
+  React.useEffect(() => {
+    if (!seed) return
+    setInput(seed.text)
+    textareaRef.current?.focus()
+  }, [seed])
   const fileInputRef = React.useRef<HTMLInputElement>(null)
   const containerRef = React.useRef<HTMLDivElement>(null)
 
@@ -344,7 +340,9 @@ export function PromptForm({
   }
 
   const canSend =
-    !isBusy && (input.trim().length > 0 || localAttachments.length > 0)
+    !isBusy &&
+    model.trim().length > 0 &&
+    (input.trim().length > 0 || localAttachments.length > 0)
 
   function handleSubmit(event?: React.FormEvent) {
     event?.preventDefault()
@@ -359,37 +357,13 @@ export function PromptForm({
     setMentionQuery(null)
   }
 
-  const permissionValue = planMode
-    ? "plan"
-    : requireEditApproval
-      ? "strict"
-      : "default"
+  const permission =
+    PERMISSION_MODES.find((mode) => mode.value === permissionMode) ??
+    PERMISSION_MODES.find((mode) => mode.value === "assist") ??
+    PERMISSION_MODES[0]
 
-  const permissionLabel =
-    permissionValue === "plan"
-      ? "计划模式"
-      : permissionValue === "strict"
-        ? "严格审批"
-        : "默认权限"
-
-  function handlePermissionChange(next: string) {
-    if (next === "plan") {
-      onPlanModeChange?.(true)
-    } else if (next === "strict") {
-      onPlanModeChange?.(false)
-      onRequireEditApprovalChange?.(true)
-    } else {
-      onPlanModeChange?.(false)
-      onRequireEditApprovalChange?.(false)
-    }
-  }
-
-  const activeRole = ROLE_PRESETS.find((r) => r.id === roleId)
   const showTopBar =
-    attachedFiles.length > 0 ||
-    localAttachments.length > 0 ||
-    planMode ||
-    (roleId !== "workbench" && Boolean(activeRole))
+    attachedFiles.length > 0 || localAttachments.length > 0 || planMode
 
   return (
     <div
@@ -510,26 +484,8 @@ export function PromptForm({
                   <span>计划模式</span>
                   <button
                     type="button"
-                    aria-label="退出计划模式"
+                    aria-label="关闭计划模式"
                     onClick={() => onPlanModeChange?.(false)}
-                    className="hover:text-destructive ml-0.5 opacity-60 hover:opacity-100"
-                  >
-                    <XIcon className="size-3" />
-                  </button>
-                </Badge>
-              )}
-
-              {roleId !== "workbench" && activeRole && (
-                <Badge
-                  variant="outline"
-                  className="gap-1 rounded-full py-0.5 pr-1.5 pl-2 text-xs font-normal"
-                >
-                  <SparklesIcon className="size-3 opacity-70" />
-                  <span>{activeRole.name}</span>
-                  <button
-                    type="button"
-                    aria-label="恢复默认角色"
-                    onClick={() => onRoleChange?.("workbench")}
                     className="hover:text-destructive ml-0.5 opacity-60 hover:opacity-100"
                   >
                     <XIcon className="size-3" />
@@ -614,7 +570,7 @@ export function PromptForm({
             ref={textareaRef}
             placeholder={
               planMode
-                ? "计划模式：描述你的目标，AI 会先给出分步方案而不改动文件…"
+                ? "计划模式：先说目标，只出方案，不改文件、不跑命令…"
                 : "输入消息，输入 @ 引用工作区文件，或拖拽 / 粘贴截图…"
             }
             className="px-4 pt-3.5 pb-2"
@@ -680,7 +636,7 @@ export function PromptForm({
                     type="button"
                     variant="ghost"
                     size="icon-sm"
-                    aria-label="添加文件、模式或技能"
+                    aria-label="添加文件或切换模式"
                     className="text-muted-foreground hover:text-foreground rounded-full"
                   />
                 }
@@ -722,46 +678,11 @@ export function PromptForm({
                     <div className="flex min-w-0 items-baseline gap-1.5">
                       <span className="shrink-0">计划模式</span>
                       <span className="text-muted-foreground truncate text-xs">
-                        只规划不改文件
+                        开启计划模式
                       </span>
                     </div>
                   </DropdownMenuCheckboxItem>
                 </DropdownMenuGroup>
-
-                {onRoleChange && (
-                  <>
-                    <DropdownMenuSeparator />
-                    <DropdownMenuGroup>
-                      <DropdownMenuLabel>技能 / 角色</DropdownMenuLabel>
-                      <DropdownMenuRadioGroup
-                        value={roleId}
-                        onValueChange={(next) => {
-                          if (typeof next === "string") onRoleChange(next)
-                        }}
-                      >
-                        {ROLE_PRESETS.map((preset) => {
-                          const Icon = ROLE_ICONS[preset.id] ?? SparklesIcon
-                          return (
-                            <DropdownMenuRadioItem
-                              key={preset.id}
-                              value={preset.id}
-                            >
-                              <Icon className="size-4 shrink-0 opacity-75" />
-                              <div className="flex min-w-0 items-baseline gap-1.5">
-                                <span className="shrink-0 text-xs font-medium">
-                                  {preset.name}
-                                </span>
-                                <span className="text-muted-foreground truncate text-[11px]">
-                                  {preset.description}
-                                </span>
-                              </div>
-                            </DropdownMenuRadioItem>
-                          )
-                        })}
-                      </DropdownMenuRadioGroup>
-                    </DropdownMenuGroup>
-                  </>
-                )}
               </DropdownMenuContent>
             </DropdownMenu>
 
@@ -773,58 +694,66 @@ export function PromptForm({
                     variant="ghost"
                     size="sm"
                     aria-label="切换执行权限模式"
-                    className="text-muted-foreground hover:text-foreground h-7 gap-1 rounded-full px-2 text-xs font-normal"
+                    className={cn(
+                      "h-7 gap-1 rounded-full px-2 text-xs font-normal",
+                      permissionMode === "full"
+                        ? "text-destructive hover:text-destructive aria-expanded:text-destructive"
+                        : "text-muted-foreground hover:text-foreground"
+                    )}
                   />
                 }
               >
-                {permissionValue === "plan" ? (
-                  <LightbulbIcon className="size-3.5 text-amber-500" />
-                ) : permissionValue === "strict" ? (
+                {permissionMode === "full" ? (
+                  <ZapIcon className="size-3.5" />
+                ) : permissionMode === "ask" ? (
                   <ShieldAlertIcon className="size-3.5 text-amber-600 dark:text-amber-400" />
                 ) : (
                   <ShieldCheckIcon className="size-3.5" />
                 )}
-                <span>{permissionLabel}</span>
+                <span>{permission.label}</span>
                 <ChevronDownIcon className="size-3 opacity-70" />
               </DropdownMenuTrigger>
               <DropdownMenuContent
                 side="top"
                 align="start"
                 sideOffset={8}
-                className="w-64"
+                className="w-72"
               >
                 <DropdownMenuGroup>
-                  <DropdownMenuLabel>执行权限</DropdownMenuLabel>
+                  <DropdownMenuLabel>批准</DropdownMenuLabel>
                   <DropdownMenuRadioGroup
-                    value={permissionValue}
+                    value={permissionMode}
                     onValueChange={(next) => {
-                      if (typeof next === "string") handlePermissionChange(next)
+                      const mode = PERMISSION_MODES.find(
+                        (item) => item.value === next
+                      )
+                      if (mode) onPermissionModeChange?.(mode.value)
                     }}
                   >
-                    <DropdownMenuRadioItem value="default">
-                      <div className="flex flex-col">
-                        <span className="text-xs font-medium">默认权限</span>
-                        <span className="text-muted-foreground text-[11px]">
-                          自动读写文件，删除与命令需确认
-                        </span>
-                      </div>
-                    </DropdownMenuRadioItem>
-                    <DropdownMenuRadioItem value="strict">
-                      <div className="flex flex-col">
-                        <span className="text-xs font-medium">严格审批</span>
-                        <span className="text-muted-foreground text-[11px]">
-                          写入、编辑、删除与命令均需确认
-                        </span>
-                      </div>
-                    </DropdownMenuRadioItem>
-                    <DropdownMenuRadioItem value="plan">
-                      <div className="flex flex-col">
-                        <span className="text-xs font-medium">计划模式</span>
-                        <span className="text-muted-foreground text-[11px]">
-                          只读分析并出方案，不改动工作区
-                        </span>
-                      </div>
-                    </DropdownMenuRadioItem>
+                    {PERMISSION_MODES.map((mode) => (
+                      <DropdownMenuRadioItem
+                        key={mode.value}
+                        value={mode.value}
+                        className={
+                          mode.value === "full"
+                            ? "text-destructive focus:text-destructive focus:**:text-destructive"
+                            : undefined
+                        }
+                      >
+                        <div className="flex flex-col">
+                          <span className="text-xs font-medium">{mode.label}</span>
+                          <span
+                            className={
+                              mode.value === "full"
+                                ? "text-[11px] text-destructive/80"
+                                : "text-muted-foreground text-[11px]"
+                            }
+                          >
+                            {mode.description}
+                          </span>
+                        </div>
+                      </DropdownMenuRadioItem>
+                    ))}
                   </DropdownMenuRadioGroup>
                 </DropdownMenuGroup>
               </DropdownMenuContent>

@@ -4,11 +4,17 @@ import * as React from "react"
 import { useChat } from "@ai-sdk/react"
 import { lastAssistantMessageIsCompleteWithToolCalls } from "ai"
 
+import { commandApprovalReason } from "@/lib/command-policy"
 import {
   getContextWindow,
+  loadThinkingMode,
+  saveThinkingMode,
   type GatewayModel,
   type ThinkingMode,
 } from "@/lib/models"
+import { type PermissionMode } from "@/lib/permissions"
+import { runWorkspaceCommand } from "@/lib/workspace-command"
+import { formatChatErrorMessage } from "@/lib/chat-errors"
 import { type ChatUIMessage } from "@/tools"
 import {
   ApprovalCard,
@@ -38,6 +44,17 @@ import {
 } from "@/components/ui/message-scroller"
 import { Trace, TraceIcon, TraceLine, TraceTitle } from "@/components/ui/trace"
 
+function shouldConfirmTool(
+  part: PendingApprovalPart,
+  mode: PermissionMode
+) {
+  if (mode === "full") return false
+  if (part.state !== "input-available") return false
+  if (part.type === "tool-web_search") return mode === "ask"
+  if (part.type !== "tool-run_command") return false
+  return commandApprovalReason(part.input.command, mode) !== null
+}
+
 export function Chat({
   models,
   id,
@@ -49,12 +66,10 @@ export function Chat({
   workspaceFiles = [],
   attachedFiles = [],
   onAttachedFilesChange,
-  temperature,
-  extraSystemPrompt,
-  roleId = "workbench",
-  onRoleChange,
-  requireEditApproval = false,
-  onRequireEditApprovalChange,
+  permissionMode = "assist",
+  onPermissionModeChange,
+  planMode = false,
+  onPlanModeChange,
 }: {
   models: GatewayModel[]
   id?: string
@@ -66,16 +81,20 @@ export function Chat({
   workspaceFiles?: string[]
   attachedFiles?: string[]
   onAttachedFilesChange?: (files: string[]) => void
-  temperature?: number
-  extraSystemPrompt?: string
-  roleId?: string
-  onRoleChange?: (roleId: string) => void
-  requireEditApproval?: boolean
-  onRequireEditApprovalChange?: (require: boolean) => void
+  permissionMode?: PermissionMode
+  onPermissionModeChange?: (mode: PermissionMode) => void
+  planMode?: boolean
+  onPlanModeChange?: (plan: boolean) => void
 }) {
   const [model, setModel] = React.useState(models[0]?.id ?? "")
   const [thinkingMode, setThinkingMode] = React.useState<ThinkingMode>("auto")
-  const [planMode, setPlanMode] = React.useState(false)
+  const [autoCommand, setAutoCommand] = React.useState<string | null>(null)
+  const autoRunIds = React.useRef(new Set<string>())
+  const [composerSeed, setComposerSeed] = React.useState<{
+    key: number
+    text: string
+  } | null>(null)
+  const editingMessageId = React.useRef<string | null>(null)
 
   const {
     messages,
@@ -144,6 +163,15 @@ export function Chat({
     ? model
     : (models[0]?.id ?? "")
 
+  React.useEffect(() => {
+    setThinkingMode(loadThinkingMode(resolvedModel))
+  }, [resolvedModel])
+
+  function handleThinkingModeChange(mode: ThinkingMode) {
+    setThinkingMode(mode)
+    saveThinkingMode(resolvedModel, mode)
+  }
+
   const latestUsage = React.useMemo(() => {
     for (let i = messages.length - 1; i >= 0; i--) {
       const usage = messages[i]?.metadata?.usage
@@ -156,11 +184,9 @@ export function Chat({
 
   const requestBody = {
     model: resolvedModel,
-    ...(thinkingMode !== "auto" ? { thinkingMode } : {}),
-    ...(temperature !== undefined ? { temperature } : {}),
-    ...(extraSystemPrompt ? { extraSystemPrompt } : {}),
-    ...(requireEditApproval ? { requireEditApproval: true } : {}),
+    permissionMode,
     ...(planMode ? { planMode: true } : {}),
+    ...(thinkingMode !== "auto" ? { thinkingMode } : {}),
   }
 
   const isBusy = status === "submitted" || status === "streaming"
@@ -181,20 +207,55 @@ export function Chat({
         )
       : undefined
 
-  const pendingApproval =
+  const pendingTool =
     lastMessage?.role === "assistant"
       ? lastMessage.parts.find(
           (part): part is PendingApprovalPart =>
-            ((part.type === "tool-delete_file" ||
-              part.type === "tool-run_command") &&
-              (part.state === "input-streaming" ||
-                part.state === "input-available")) ||
-            (requireEditApproval &&
-              (part.type === "tool-write_file" ||
-                part.type === "tool-edit_file") &&
+            (part.type === "tool-delete_file" ||
+              part.type === "tool-run_command" ||
+              part.type === "tool-write_file" ||
+              part.type === "tool-edit_file" ||
+              part.type === "tool-web_search") &&
+            (part.state === "input-streaming" ||
               part.state === "input-available")
         )
       : undefined
+
+  const commandGate = permissionMode === "ask" ? "ask" : "assist"
+  const autoCommandPart =
+    pendingTool?.type === "tool-run_command" &&
+    pendingTool.state === "input-available" &&
+    (permissionMode === "full" ||
+      !commandApprovalReason(pendingTool.input.command, commandGate))
+      ? pendingTool
+      : undefined
+
+  const pendingApproval = pendingTool
+    ? shouldConfirmTool(pendingTool, permissionMode)
+      ? pendingTool
+      : undefined
+    : undefined
+
+  React.useEffect(() => {
+    if (!autoCommandPart) return
+    const toolCallId = autoCommandPart.toolCallId
+    if (autoRunIds.current.has(toolCallId)) return
+    autoRunIds.current.add(toolCallId)
+    const command = autoCommandPart.input.command
+    setAutoCommand(command)
+    void runWorkspaceCommand(command, { mode: permissionMode }).then((output) => {
+      setAutoCommand((current) => (current === command ? null : current))
+      onWorkspaceChange?.()
+      addToolOutput({
+        tool: "run_command",
+        toolCallId,
+        output,
+        options: { body: requestBody },
+      })
+    })
+    // The command id is the trigger. requestBody is read from this render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoCommandPart?.toolCallId])
 
   return (
     <div className="mx-auto flex min-h-0 w-full flex-1 flex-col">
@@ -232,6 +293,11 @@ export function Chat({
                       message={message}
                       isStreaming={isBusy && message.id === lastMessage?.id}
                       onOpenFile={onOpenFile}
+                      canEdit={!isBusy && Boolean(resolvedModel)}
+                      onEdit={(messageId, text) => {
+                        editingMessageId.current = messageId
+                        setComposerSeed({ key: Date.now(), text })
+                      }}
                       onRetry={
                         !isBusy && message.id === lastMessage?.id
                           ? () =>
@@ -312,6 +378,14 @@ export function Chat({
                       options: { body: requestBody },
                     })
                   }
+                  onResolveSearch={(toolCallId, output) =>
+                    addToolOutput({
+                      tool: "web_search",
+                      toolCallId,
+                      output,
+                      options: { body: requestBody },
+                    })
+                  }
                 />
               )}
             </MessageScrollerViewport>
@@ -321,10 +395,18 @@ export function Chat({
       )}
 
       <div className="mx-auto flex w-full max-w-2xl flex-col gap-2 px-6 pb-6">
+        {autoCommand && (
+          <p className="text-muted-foreground px-1 text-xs">
+            正在运行：
+            {autoCommand.length > 96
+              ? `${autoCommand.slice(0, 96)}…`
+              : autoCommand}
+          </p>
+        )}
         {error && (
           <Alert variant="destructive">
-            <AlertTitle>Request failed</AlertTitle>
-            <AlertDescription>{error.message}</AlertDescription>
+            <AlertTitle>请求失败</AlertTitle>
+            <AlertDescription>{formatChatErrorMessage(error)}</AlertDescription>
           </Alert>
         )}
         <PromptForm
@@ -332,20 +414,22 @@ export function Chat({
           model={resolvedModel}
           onModelChange={setModel}
           thinkingMode={thinkingMode}
-          onThinkingModeChange={setThinkingMode}
-          roleId={roleId}
-          onRoleChange={onRoleChange}
-          requireEditApproval={requireEditApproval}
-          onRequireEditApprovalChange={onRequireEditApprovalChange}
+          onThinkingModeChange={handleThinkingModeChange}
+          permissionMode={permissionMode}
+          onPermissionModeChange={onPermissionModeChange}
           planMode={planMode}
-          onPlanModeChange={setPlanMode}
+          onPlanModeChange={onPlanModeChange}
           isBusy={isBusy}
           workspaceFiles={workspaceFiles}
           attachedFiles={attachedFiles}
           onAttachedFilesChange={onAttachedFilesChange}
           contextUsage={latestUsage}
           contextLimit={contextLimit}
+          seed={composerSeed}
           onSubmit={(text, files, localAttachments) => {
+            if (!resolvedModel) return
+            const editingId = editingMessageId.current
+            editingMessageId.current = null
             const imageFiles = localAttachments
               .filter((att) => att.kind === "image")
               .map((att) => ({
@@ -366,10 +450,18 @@ export function Chat({
             const payloadText =
               badges.length > 0 ? `${badges.join(" ")}\n\n${bodyText}` : bodyText
 
+            const editedFiles =
+              editingId && imageFiles.length === 0
+                ? (messages
+                    .find((item) => item.id === editingId)
+                    ?.parts.filter((part) => part.type === "file") ?? [])
+                : imageFiles
+
             sendMessage(
               {
                 text: payloadText,
-                ...(imageFiles.length > 0 ? { files: imageFiles } : {}),
+                ...(editedFiles.length > 0 ? { files: editedFiles } : {}),
+                ...(editingId ? { messageId: editingId } : {}),
               },
               {
                 body: {

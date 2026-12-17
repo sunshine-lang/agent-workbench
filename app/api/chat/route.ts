@@ -7,8 +7,14 @@ import {
   validateUIMessages,
 } from "ai"
 
+import { formatChatErrorMessage } from "@/lib/chat-errors"
 import { siliconflow } from "@/lib/siliconflow"
-import { DEFAULT_MODEL, isModelAllowed, isThinkingMode } from "@/lib/models"
+import { isModelAllowed, isThinkingMode } from "@/lib/models"
+import {
+  normalizePermissionMode,
+  permissionSystemNote,
+  PLAN_MODE_NOTE,
+} from "@/lib/permissions"
 import { readWorkspaceFile } from "@/lib/workspace-fs"
 import { getTools, type ChatUIMessage } from "@/tools"
 
@@ -29,20 +35,20 @@ export async function POST(req: Request) {
   }
 
   const model = (body as { model?: unknown })?.model
-  const modelId = typeof model === "string" ? model : DEFAULT_MODEL
+  const modelId = typeof model === "string" ? model.trim() : ""
 
   if (!isModelAllowed(modelId)) {
     return Response.json(
-      { error: `Model ${modelId} is not available.` },
+      { error: "请先在设置里添加一个可用模型。" },
       { status: 400 }
     )
   }
 
-  const requireEditApproval =
-    (body as { requireEditApproval?: unknown })?.requireEditApproval === true
+  const requestedMode = (body as { permissionMode?: unknown })?.permissionMode
   const planMode = (body as { planMode?: unknown })?.planMode === true
+  const permissionMode = normalizePermissionMode(requestedMode)
 
-  const tools = getTools(modelId, { requireEditApproval, planMode })
+  const tools = getTools(modelId, planMode, permissionMode)
 
   // Validate the shape of every message and tool part before trusting it.
   let messages: ChatUIMessage[]
@@ -105,38 +111,20 @@ export async function POST(req: Request) {
     contextSection = `\n\nThe user attached the following files for context:\n\n${snippets.join("\n\n")}`
   }
 
-  const rawTemp = (body as { temperature?: unknown })?.temperature
-  const temperature =
-    typeof rawTemp === "number" && Number.isFinite(rawTemp)
-      ? Math.min(1.5, Math.max(0, rawTemp))
-      : undefined
-
-  const rawExtraPrompt = (body as { extraSystemPrompt?: unknown })
-    ?.extraSystemPrompt
-  const extraPromptSection =
-    typeof rawExtraPrompt === "string" && rawExtraPrompt.trim()
-      ? `\n\nUser role & custom instructions:\n${rawExtraPrompt.trim().slice(0, 4000)}`
-      : ""
-
   const rawThinkingMode = (body as { thinkingMode?: unknown })?.thinkingMode
   const thinkingMode = isThinkingMode(rawThinkingMode)
     ? rawThinkingMode
     : "auto"
 
-  const planModeSection = planMode
-    ? "\n\nPLAN MODE IS ACTIVE: You only have read-only access right now (list_files, read_file, ask_user). Do NOT attempt to write, edit, delete files, or run commands. Inspect relevant files if needed and present a clear, actionable step-by-step plan for the user to review."
-    : ""
-
   const result = streamText({
     model: siliconflow.chat(modelId, thinkingMode),
     system:
-      "You are an AI workbench assistant. You have access to a local workspace/ folder via list_files, read_file, edit_file, write_file, delete_file, and run_command. Pass paths relative to workspace/ (e.g. \"todo.html\", not \"workspace/todo.html\"). When modifying an existing file, ALWAYS prefer edit_file (search-and-replace) over write_file so edits are fast and never truncated; use write_file only when creating new files or replacing small files completely. Note that delete_file and run_command will ask the user for approval before running; if the user rejects an action, respect their decision and do not retry the same action without asking. Always reply in the user's language." +
-      planModeSection +
-      extraPromptSection +
+      "You are an AI workbench assistant. You have access to a local workspace/ folder via list_files, read_file, edit_file, write_file, delete_file, and run_command, and to web_search for public web search. Pass paths relative to workspace/ (e.g. \"todo.html\", not \"workspace/todo.html\"). When modifying an existing file, ALWAYS prefer edit_file (search-and-replace) over write_file so edits are fast and never truncated; use write_file only when creating new files or replacing small files completely. Prefer web_search over shell commands when you need information from the internet. Always reply in the user's language." +
+      permissionSystemNote(permissionMode) +
+      (planMode ? PLAN_MODE_NOTE : "") +
       contextSection,
     messages: await convertToModelMessages(messages),
     tools,
-    ...(temperature !== undefined ? { temperature } : {}),
     stopWhen: isStepCount(8),
     maxOutputTokens: MAX_OUTPUT_TOKENS,
     abortSignal: req.signal,
@@ -201,11 +189,11 @@ export async function POST(req: Request) {
 
         return undefined
       },
+      // Only rewrite the chat stream error. Tool failures keep their own text.
+      redactToolErrors: false,
       onError: (err) => {
         console.error("[chat stream error]", err)
-        return err instanceof Error && err.message
-          ? `请求出错：${err.message}`
-          : "Something went wrong. Please try again."
+        return formatChatErrorMessage(err)
       },
     }),
   })

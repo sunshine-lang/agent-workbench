@@ -5,7 +5,7 @@ import { SettingsIcon } from "lucide-react"
 import { Avatar, AvatarBadge, AvatarFallback } from "@/components/ui/avatar"
 import { cn } from "@/lib/utils"
 
-export type SettingsTab = "models" | "role" | "security" | "appearance"
+export type SettingsTab = "models" | "security" | "appearance"
 
 export interface ApiStatus {
   loading: boolean
@@ -21,10 +21,12 @@ export function NavUser({
   userName,
   apiStatus,
   onOpenSettings,
+  className,
 }: {
   userName: string
   apiStatus: ApiStatus
   onOpenSettings: (tab?: SettingsTab) => void
+  className?: string
 }) {
   const initial = userName.trim().slice(0, 1).toUpperCase() || "A"
 
@@ -43,11 +45,11 @@ export function NavUser({
       : "bg-red-500"
 
   return (
-    <div className="border-t pt-2">
+    <div className={cn("border-t pt-2", className)}>
       <button
         type="button"
         onClick={() => onOpenSettings()}
-        className="hover:bg-muted flex w-full items-center gap-2.5 rounded-xl px-2 py-1.5 text-left transition-colors outline-none"
+        className="flex w-full items-center gap-2.5 rounded-xl px-2 py-1.5 text-left transition-colors outline-none hover:bg-muted"
       >
         <Avatar size="default">
           <AvatarFallback className="text-xs font-medium">
@@ -57,11 +59,11 @@ export function NavUser({
         </Avatar>
         <div className="min-w-0 flex-1">
           <div className="truncate text-xs font-medium">{userName}</div>
-          <div className="text-muted-foreground truncate text-[11px]">
+          <div className="truncate text-[11px] text-muted-foreground">
             {statusText}
           </div>
         </div>
-        <SettingsIcon className="text-muted-foreground size-4 shrink-0" />
+        <SettingsIcon className="size-4 shrink-0 text-muted-foreground" />
       </button>
     </div>
   )

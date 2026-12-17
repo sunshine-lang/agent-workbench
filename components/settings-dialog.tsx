@@ -13,19 +13,17 @@ import {
   MoonIcon,
   PlusIcon,
   RefreshCwIcon,
-  RotateCcwIcon,
   ShieldCheckIcon,
   SlidersHorizontalIcon,
-  SparklesIcon,
   SunIcon,
   Trash2Icon,
   XIcon,
 } from "lucide-react"
 
 import { type GatewayModel } from "@/lib/models"
+import { PERMISSION_MODES } from "@/lib/permissions"
 import {
   getEffectiveModels,
-  ROLE_PRESETS,
   type WorkbenchSettings,
 } from "@/lib/settings"
 import { type ApiStatus, type SettingsTab } from "@/components/nav-user"
@@ -39,8 +37,6 @@ import {
 } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Separator } from "@/components/ui/separator"
-import { Switch } from "@/components/ui/switch"
-import { Textarea } from "@/components/ui/textarea"
 import { cn } from "@/lib/utils"
 
 const NAV_ITEMS: Array<{
@@ -49,7 +45,6 @@ const NAV_ITEMS: Array<{
   icon: React.ComponentType<{ className?: string }>
 }> = [
   { id: "models", label: "模型与 API", icon: CpuIcon },
-  { id: "role", label: "助手角色", icon: SparklesIcon },
   { id: "security", label: "权限与安全", icon: ShieldCheckIcon },
   { id: "appearance", label: "外观与数据", icon: SlidersHorizontalIcon },
 ]
@@ -59,7 +54,6 @@ export function SettingsDialog({
   tab,
   onOpenChange,
   onTabChange,
-  baseModels,
   settings,
   onSettingsChange,
   apiStatus,
@@ -73,7 +67,6 @@ export function SettingsDialog({
   tab: SettingsTab
   onOpenChange: (open: boolean) => void
   onTabChange: (tab: SettingsTab) => void
-  baseModels: GatewayModel[]
   settings: WorkbenchSettings
   onSettingsChange: (next: WorkbenchSettings) => void
   apiStatus: ApiStatus
@@ -95,8 +88,8 @@ export function SettingsDialog({
   const [confirmClear, setConfirmClear] = React.useState(false)
 
   const effectiveModels = React.useMemo(
-    () => getEffectiveModels(baseModels, settings),
-    [baseModels, settings]
+    () => getEffectiveModels(settings),
+    [settings]
   )
   const effectiveIds = React.useMemo(
     () => new Set(effectiveModels.map((m) => m.id)),
@@ -117,31 +110,14 @@ export function SettingsDialog({
         " "
       )
 
-    const nextHidden = settings.hiddenModelIds.filter((x) => x !== id)
-    const existsInBase = baseModels.some((m) => m.id === id)
-    const existsInCustom = settings.customModels.some((m) => m.id === id)
-    const nextCustom =
-      existsInBase || existsInCustom
-        ? settings.customModels
-        : [...settings.customModels, { id, name }]
-
-    patch({ hiddenModelIds: nextHidden, customModels: nextCustom })
+    if (settings.customModels.some((m) => m.id === id)) return
+    patch({ customModels: [...settings.customModels, { id, name }] })
   }
 
   function removeModel(id: string) {
-    if (effectiveModels.length <= 1) return
-    const isBase = baseModels.some((m) => m.id === id)
-    if (isBase) {
-      patch({
-        hiddenModelIds: settings.hiddenModelIds.includes(id)
-          ? settings.hiddenModelIds
-          : [...settings.hiddenModelIds, id],
-      })
-    } else {
-      patch({
-        customModels: settings.customModels.filter((m) => m.id !== id),
-      })
-    }
+    patch({
+      customModels: settings.customModels.filter((m) => m.id !== id),
+    })
   }
 
   function handleAddSubmit(e: React.FormEvent) {
@@ -186,7 +162,7 @@ export function SettingsDialog({
       <DialogContent className="block gap-0 overflow-hidden p-0 sm:max-w-2xl">
         <DialogTitle className="sr-only">工作台设置</DialogTitle>
         <DialogDescription className="sr-only">
-          配置模型、助手角色、权限与外观数据
+          配置模型、权限与外观数据
         </DialogDescription>
 
         <div className="flex h-[540px] max-h-[82vh] w-full min-w-0 flex-col sm:flex-row">
@@ -274,27 +250,19 @@ export function SettingsDialog({
                 <Separator />
 
                 <div>
-                  <div className="flex items-center justify-between gap-2">
-                    <div>
-                      <h3 className="text-sm font-medium">可用模型列表</h3>
-                      <p className="text-muted-foreground mt-0.5 text-xs">
-                        直接增删聊天框下拉菜单里的硅基流动模型，无需改代码。
-                      </p>
-                    </div>
-                    {settings.hiddenModelIds.length > 0 && (
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="xs"
-                        onClick={() => patch({ hiddenModelIds: [] })}
-                      >
-                        <RotateCcwIcon data-icon="inline-start" />
-                        恢复默认
-                      </Button>
-                    )}
+                  <div>
+                    <h3 className="text-sm font-medium">可用模型列表</h3>
+                    <p className="text-muted-foreground mt-0.5 text-xs">
+                      聊天框里只出现你添加的模型。
+                    </p>
                   </div>
 
                   <div className="mt-3 flex flex-col gap-1.5">
+                    {effectiveModels.length === 0 && (
+                      <p className="text-muted-foreground rounded-xl border border-dashed px-3 py-4 text-center text-xs">
+                        还没有模型。填入模型 ID，或从硅基流动拉取后添加。
+                      </p>
+                    )}
                     {effectiveModels.map((m) => (
                       <div
                         key={m.id}
@@ -312,7 +280,6 @@ export function SettingsDialog({
                           type="button"
                           variant="ghost"
                           size="icon-xs"
-                          disabled={effectiveModels.length <= 1}
                           aria-label={`移除 ${m.name}`}
                           onClick={() => removeModel(m.id)}
                         >
@@ -415,143 +382,54 @@ export function SettingsDialog({
                     )}
                   </div>
                 </div>
-
-                <Separator />
-
-                <div>
-                  <div className="flex items-center justify-between">
-                    <h3 className="text-sm font-medium">生成温度（Temperature）</h3>
-                    <span className="font-mono text-xs font-medium">
-                      {settings.temperature.toFixed(1)}
-                    </span>
-                  </div>
-                  <p className="text-muted-foreground mt-0.5 text-xs">
-                    数值越低输出越稳定严谨（写代码推荐 0.2~0.5），越高越有发散创意。
-                  </p>
-                  <input
-                    type="range"
-                    min={0}
-                    max={1.5}
-                    step={0.1}
-                    value={settings.temperature}
-                    onChange={(e) =>
-                      patch({ temperature: Number(e.target.value) })
-                    }
-                    className="accent-primary mt-3 w-full cursor-pointer"
-                  />
-                  <div className="text-muted-foreground mt-1 flex justify-between text-[11px]">
-                    <span>0.0 严谨</span>
-                    <span>0.7 均衡</span>
-                    <span>1.5 发散</span>
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {tab === "role" && (
-              <div className="flex flex-col gap-5">
-                <div>
-                  <h3 className="text-sm font-medium">助手角色预设</h3>
-                  <p className="text-muted-foreground mt-0.5 text-xs">
-                    选择不同的工作模式，AI 会自动切换对应的侧重点与回复风格。
-                  </p>
-                  <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
-                    {ROLE_PRESETS.map((preset) => {
-                      const selected = settings.roleId === preset.id
-                      return (
-                        <button
-                          key={preset.id}
-                          type="button"
-                          onClick={() => patch({ roleId: preset.id })}
-                          className={cn(
-                            "hover:bg-muted/60 flex flex-col items-start gap-1 rounded-2xl border p-3 text-left transition-colors",
-                            selected &&
-                              "border-primary bg-primary/5 ring-primary/20 ring-1"
-                          )}
-                        >
-                          <div className="flex w-full items-center justify-between gap-2">
-                            <span className="text-xs font-medium">
-                              {preset.name}
-                            </span>
-                            {selected && (
-                              <Badge variant="secondary" className="text-[10px]">
-                                当前
-                              </Badge>
-                            )}
-                          </div>
-                          <p className="text-muted-foreground text-[11px] leading-relaxed">
-                            {preset.description}
-                          </p>
-                        </button>
-                      )
-                    })}
-                  </div>
-                </div>
-
-                <Separator />
-
-                <div>
-                  <h3 className="text-sm font-medium">自定义全局提示词</h3>
-                  <p className="text-muted-foreground mt-0.5 text-xs">
-                    每次对话都会附加给 AI，适合写你的个人偏好（如语言风格、技术栈偏好）。
-                  </p>
-                  <Textarea
-                    value={settings.customSystemPrompt}
-                    onChange={(e) =>
-                      patch({ customSystemPrompt: e.target.value })
-                    }
-                    rows={5}
-                    placeholder="例如：始终用中文回答，写 HTML 时优先使用现代简约卡片风，代码里添加简洁中文注释。"
-                    className="mt-3 text-xs"
-                  />
-                </div>
               </div>
             )}
 
             {tab === "security" && (
               <div className="flex flex-col gap-5">
                 <div>
-                  <h3 className="text-sm font-medium">工具执行审批策略</h3>
+                  <h3 className="text-sm font-medium">批准方式</h3>
                   <p className="text-muted-foreground mt-0.5 text-xs">
-                    控制 AI 在调用本地文件或终端命令前是否需要你的手动确认。
+                    在输入框左侧切换。计划模式在加号菜单里单独打开。
                   </p>
 
-                  <div className="mt-3 flex flex-col gap-3">
-                    <div className="bg-muted/30 flex items-center justify-between gap-4 rounded-2xl border p-3.5">
-                      <div className="min-w-0">
-                        <div className="text-xs font-medium">
-                          新建 / 修改文件前先确认
+                  <div className="mt-3 flex flex-col gap-2">
+                    {PERMISSION_MODES.map((mode) => {
+                      const active = settings.permissionMode === mode.value
+                      return (
+                        <div
+                          key={mode.value}
+                          className={cn(
+                            "flex items-center justify-between gap-4 rounded-2xl border p-3.5",
+                            mode.value === "full"
+                              ? "border-destructive/30 bg-destructive/5"
+                              : "bg-muted/30"
+                          )}
+                        >
+                          <div className="min-w-0">
+                            <div
+                              className={cn(
+                                "text-xs font-medium",
+                                mode.value === "full" && "text-destructive"
+                              )}
+                            >
+                              {mode.label}
+                            </div>
+                            <p className="text-muted-foreground mt-0.5 text-[11px] leading-relaxed">
+                              {mode.description}
+                            </p>
+                          </div>
+                          {active && (
+                            <Badge
+                              variant="secondary"
+                              className="shrink-0 text-[10px]"
+                            >
+                              当前
+                            </Badge>
+                          )}
                         </div>
-                        <p className="text-muted-foreground mt-0.5 text-[11px] leading-relaxed">
-                          开启后，AI 每次调用{" "}
-                          <code className="font-mono">write_file</code> 或{" "}
-                          <code className="font-mono">edit_file</code>{" "}
-                          都会弹出审批卡片，经你点击「允许写入」后才落盘。
-                        </p>
-                      </div>
-                      <Switch
-                        checked={settings.requireEditApproval}
-                        onCheckedChange={(checked) =>
-                          patch({ requireEditApproval: checked })
-                        }
-                      />
-                    </div>
-
-                    <div className="bg-muted/30 flex items-center justify-between gap-4 rounded-2xl border p-3.5">
-                      <div className="min-w-0">
-                        <div className="text-xs font-medium">
-                          删除文件与执行终端命令
-                        </div>
-                        <p className="text-muted-foreground mt-0.5 text-[11px] leading-relaxed">
-                          <code className="font-mono">delete_file</code> 与{" "}
-                          <code className="font-mono">run_command</code>{" "}
-                          涉及高危操作，始终需要手动审批。
-                        </p>
-                      </div>
-                      <Badge variant="secondary" className="shrink-0 text-[10px]">
-                        始终审批
-                      </Badge>
-                    </div>
+                      )
+                    })}
                   </div>
                 </div>
 

@@ -6,16 +6,20 @@ import {
   FileDiffIcon,
   FilePlus2Icon,
   LoaderCircleIcon,
+  SearchIcon,
   ShieldAlertIcon,
   TerminalIcon,
   Trash2Icon,
   XIcon,
 } from "lucide-react"
 
+import { commandApprovalReason } from "@/lib/command-policy"
+import { runWorkspaceCommand } from "@/lib/workspace-command"
 import {
   type DeleteFileToolPart,
   type EditFileToolPart,
   type RunCommandToolPart,
+  type WebSearchToolPart,
   type WriteFileToolPart,
 } from "@/tools"
 import { Button } from "@/components/ui/button"
@@ -25,6 +29,7 @@ export type PendingApprovalPart =
   | RunCommandToolPart
   | WriteFileToolPart
   | EditFileToolPart
+  | WebSearchToolPart
 
 export function ApprovalCard({
   part,
@@ -32,6 +37,7 @@ export function ApprovalCard({
   onResolveCommand,
   onResolveWrite,
   onResolveEdit,
+  onResolveSearch,
   onWorkspaceMutated,
 }: {
   part: PendingApprovalPart
@@ -63,6 +69,10 @@ export function ApprovalCard({
     toolCallId: string,
     output: NonNullable<EditFileToolPart["output"]>
   ) => void
+  onResolveSearch: (
+    toolCallId: string,
+    output: NonNullable<WebSearchToolPart["output"]>
+  ) => void
   onWorkspaceMutated?: (writtenPath?: string) => void
 }) {
   const [running, setRunning] = React.useState(false)
@@ -92,27 +102,11 @@ export function ApprovalCard({
           })
         }
       } else if (part.type === "tool-run_command") {
-        const res = await fetch("/api/workspace/exec", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ command: part.input.command }),
+        const output = await runWorkspaceCommand(part.input.command, {
+          confirmed: true,
         })
-        const data = await res.json()
         onWorkspaceMutated?.()
-        if (!res.ok || data.error) {
-          onResolveCommand(part.toolCallId, {
-            approved: true,
-            error: data.error ?? "命令执行失败",
-          })
-        } else {
-          onResolveCommand(part.toolCallId, {
-            approved: true,
-            exitCode: Number(data.exitCode ?? 0),
-            stdout: String(data.stdout ?? ""),
-            stderr: String(data.stderr ?? ""),
-            timedOut: Boolean(data.timedOut),
-          })
-        }
+        onResolveCommand(part.toolCallId, output)
       } else if (part.type === "tool-write_file") {
         const res = await fetch("/api/workspace", {
           method: "PUT",
@@ -130,6 +124,20 @@ export function ApprovalCard({
         } else {
           onWorkspaceMutated?.(data.path)
           onResolveWrite?.(part.toolCallId, data)
+        }
+      } else if (part.type === "tool-web_search") {
+        const res = await fetch("/api/web-search", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ query: part.input.query }),
+        })
+        const data = await res.json()
+        if (!res.ok || data.error) {
+          onResolveSearch(part.toolCallId, {
+            error: data.error ?? "搜索失败",
+          })
+        } else {
+          onResolveSearch(part.toolCallId, data)
         }
       } else if (part.type === "tool-edit_file") {
         const res = await fetch("/api/workspace", {
@@ -163,6 +171,8 @@ export function ApprovalCard({
         })
       } else if (part.type === "tool-write_file") {
         onResolveWrite?.(part.toolCallId, { error: "请求失败，未能写入文件。" })
+      } else if (part.type === "tool-web_search") {
+        onResolveSearch(part.toolCallId, { error: "请求失败，未能完成搜索。" })
       } else {
         onResolveEdit?.(part.toolCallId, { error: "请求失败，未能编辑文件。" })
       }
@@ -185,6 +195,8 @@ export function ApprovalCard({
       })
     } else if (part.type === "tool-write_file") {
       onResolveWrite?.(part.toolCallId, { error: "用户拒绝了本次写入操作。" })
+    } else if (part.type === "tool-web_search") {
+      onResolveSearch(part.toolCallId, { error: "用户拒绝了这次联网搜索。" })
     } else {
       onResolveEdit?.(part.toolCallId, { error: "用户拒绝了本次编辑操作。" })
     }
@@ -193,20 +205,25 @@ export function ApprovalCard({
   const isDelete = part.type === "tool-delete_file"
   const isCommand = part.type === "tool-run_command"
   const isWrite = part.type === "tool-write_file"
+  const isSearch = part.type === "tool-web_search"
 
   const title = isDelete
     ? "确认删除工作区文件"
     : isCommand
       ? "确认在工作区执行命令"
-      : isWrite
-        ? "确认写入工作区文件"
-        : "确认局部编辑工作区文件"
+      : isSearch
+        ? "确认联网搜索"
+        : isWrite
+          ? "确认写入工作区文件"
+          : "确认局部编辑工作区文件"
 
   const approveLabel = isDelete
     ? "确认删除"
     : isCommand
       ? "允许执行"
-      : "允许写入"
+      : isSearch
+        ? "允许搜索"
+        : "允许写入"
 
   return (
     <div className="sticky bottom-2 isolate z-50 mx-auto w-full max-w-2xl px-6 pt-2">
@@ -230,6 +247,8 @@ export function ApprovalCard({
                   <Trash2Icon className="size-4" />
                 ) : isCommand ? (
                   <TerminalIcon className="size-4" />
+                ) : isSearch ? (
+                  <SearchIcon className="size-4" />
                 ) : isWrite ? (
                   <FilePlus2Icon className="size-4" />
                 ) : (
@@ -254,6 +273,8 @@ export function ApprovalCard({
                   </span>
                   <span>{part.input.command}</span>
                 </div>
+              ) : isSearch ? (
+                <span>{part.input.query}</span>
               ) : isDelete ? (
                 <span>workspace/{part.input.path}</span>
               ) : isWrite ? (
@@ -273,9 +294,12 @@ export function ApprovalCard({
               <span className="text-muted-foreground text-xs">
                 {isDelete
                   ? "删除后无法自动恢复"
-                  : isCommand
-                    ? "将在 workspace/ 目录下运行（超时 15 秒）"
-                    : "已在设置中开启「文件修改前确认」"}
+                  : isSearch
+                    ? "当前是请求批准，使用互联网前需要确认"
+                    : isCommand
+                      ? (commandApprovalReason(part.input.command, "ask") ??
+                        "将在 workspace/ 目录下运行（超时 15 秒）")
+                      : "确认后才会改工作区里的文件"}
               </span>
               <div className="flex items-center gap-2">
                 <Button

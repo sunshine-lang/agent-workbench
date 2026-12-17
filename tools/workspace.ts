@@ -2,6 +2,7 @@ import { tool } from "ai"
 import { z } from "zod"
 
 import {
+  deleteWorkspaceFile,
   editWorkspaceFile,
   flattenTree,
   getWorkspaceTree,
@@ -127,12 +128,6 @@ export const writeFileTool = tool({
   },
 })
 
-export const writeFileApprovalTool = tool({
-  description: writeFileDescription,
-  inputSchema: writeFileInputSchema,
-  outputSchema: writeFileOutputSchema,
-})
-
 const editFileDescription =
   "Edit an existing file inside workspace/ by replacing one or more exact text snippets. ALWAYS use this instead of write_file when modifying existing files—it is much faster, safer, and never truncates large files."
 
@@ -185,17 +180,9 @@ export const editFileTool = tool({
   },
 })
 
-export const editFileApprovalTool = tool({
-  description: editFileDescription,
-  inputSchema: editFileInputSchema,
-  outputSchema: editFileOutputSchema,
-})
-
-// Client-approved tool: has no server-side execute so the UI prompts the user
-// to confirm or reject before deleting a file.
 export const deleteFileTool = tool({
   description:
-    "Delete a file or directory inside the workspace/ folder. Requires explicit user approval in the UI before deletion runs.",
+    "Delete a file or directory inside the workspace/ folder. This runs immediately under the default sandbox. It cannot delete anything outside workspace/.",
   inputSchema: z.object({
     path: z
       .string()
@@ -220,13 +207,24 @@ export const deleteFileTool = tool({
       error: z.string(),
     }),
   ]),
+  execute: async ({ path }) => {
+    try {
+      await deleteWorkspaceFile(path)
+      return { approved: true as const, deleted: path }
+    } catch (err) {
+      return {
+        approved: true as const,
+        error: err instanceof Error ? err.message : "删除失败",
+      }
+    }
+  },
 })
 
-// Client-approved tool: has no server-side execute so the UI prompts the user
-// to review and approve the exact command before running it in workspace/.
+// Commands have no server execute so the client can run safe ones immediately
+// and ask before network or paths that leave workspace/.
 export const runCommandTool = tool({
   description:
-    "Run a shell command inside the workspace/ directory (for example node, python3, ls, wc, etc.). Requires explicit user approval in the UI before executing.",
+    "Run a shell command with workspace/ as the working directory. In assist mode, ordinary commands run immediately and only risky ones wait. In ask mode, network and paths outside workspace/ always wait. In full access, commands run without asking.",
   inputSchema: z.object({
     command: z
       .string()

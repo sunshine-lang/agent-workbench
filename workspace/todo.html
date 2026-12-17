@@ -387,6 +387,15 @@
 
   .clear:hover { color: var(--danger); background: rgba(194, 96, 90, 0.1); }
 
+  /* 没有已完成条目时置灰，避免无意义的点击 */
+  .clear:disabled,
+  .clear:disabled:hover {
+    color: var(--muted);
+    background: transparent;
+    opacity: 0.45;
+    cursor: default;
+  }
+
   ul.list {
     list-style: none;
     margin: 0;
@@ -641,7 +650,9 @@
     color: var(--muted);
   }
 
-  footer { gap: 10px; }
+  footer { gap: 10px; flex-wrap: wrap; }
+
+  .toast-action[hidden] { display: none; }
 
   footer strong { color: var(--accent); font-weight: 600; }
 
@@ -718,6 +729,310 @@
     font-weight: 600;
   }
 
+  /* ---------- 保存失败警示条 ---------- */
+  .banner {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin: 14px 24px 0;
+    padding: 10px 12px 10px 14px;
+    border-radius: 12px;
+    font-size: 13px;
+    line-height: 1.45;
+    color: #fff;
+    background: linear-gradient(135deg, #c2605a, #a94f49);
+    box-shadow: 0 8px 20px rgba(194, 96, 90, 0.3);
+  }
+
+  .banner[hidden] { display: none; }
+
+  .banner-text { flex: 1; min-width: 0; }
+
+  .banner button {
+    flex: none;
+    font-family: inherit;
+    font-size: 12.5px;
+    font-weight: 600;
+    padding: 5px 11px;
+    border-radius: 999px;
+    border: 1px solid rgba(255, 255, 255, 0.65);
+    background: transparent;
+    color: #fff;
+    cursor: pointer;
+    transition: background 0.15s ease, color 0.15s ease, transform 0.14s ease;
+  }
+
+  .banner button:hover { background: #fff; color: #a94f49; }
+  .banner button:active { transform: scale(0.95); }
+
+  /* ---------- 首次使用的小技巧提示 ---------- */
+  .hint {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 12px 24px 0;
+    padding: 9px 10px 9px 13px;
+    border-radius: 12px;
+    font-size: 12.5px;
+    line-height: 1.55;
+    color: var(--accent);
+    background: var(--accent-soft);
+  }
+
+  .hint[hidden] { display: none; }
+
+  .hint-text { flex: 1; min-width: 0; }
+  .hint-text b { font-weight: 600; }
+
+  .hint-close {
+    flex: none;
+    border: none;
+    background: transparent;
+    color: inherit;
+    font-size: 14px;
+    line-height: 1;
+    padding: 3px 5px;
+    border-radius: 7px;
+    cursor: pointer;
+    opacity: 0.65;
+    transition: opacity 0.15s ease, background 0.15s ease;
+  }
+
+  .hint-close:hover { opacity: 1; background: var(--card); }
+
+  /* ---------- 搜索 + 数据管理 ---------- */
+  .search-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 14px 24px 0;
+  }
+
+  .search-field {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding: 8px 12px;
+    border-radius: 999px;
+    background: var(--accent-soft);
+    color: var(--muted);
+    transition: box-shadow 0.16s ease, color 0.16s ease;
+  }
+
+  .search-field:focus-within {
+    color: var(--text);
+    box-shadow: 0 0 0 3px var(--accent-soft);
+  }
+
+  .search-field svg { flex: none; width: 14px; height: 14px; opacity: 0.8; }
+
+  .search-field input {
+    flex: 1;
+    min-width: 0;
+    border: none;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    font-size: 13.5px;
+    padding: 0;
+    outline: none;
+  }
+
+  .search-field input::-webkit-search-cancel-button { display: none; }
+
+  .search-clear {
+    flex: none;
+    border: none;
+    background: transparent;
+    color: inherit;
+    font-size: 13px;
+    line-height: 1;
+    padding: 1px 3px;
+    border-radius: 6px;
+    cursor: pointer;
+  }
+
+  .search-clear[hidden] { display: none; }
+
+  .data-btns { display: flex; gap: 6px; }
+
+  .data-btn {
+    border: none;
+    background: var(--accent-soft);
+    color: var(--muted);
+    font-family: inherit;
+    font-size: 12.5px;
+    padding: 7px 11px;
+    border-radius: 999px;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: color 0.15s ease, background 0.15s ease, transform 0.14s ease;
+  }
+
+  .data-btn:hover {
+    color: var(--text);
+    background: var(--card);
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.09);
+  }
+
+  .data-btn:active { transform: scale(0.96); }
+
+  /* ---------- 导入面板 ---------- */
+  .io-panel {
+    margin: 10px 24px 0;
+    padding: 12px;
+    border-radius: 14px;
+    background: var(--accent-soft);
+  }
+
+  .io-panel[hidden] { display: none; }
+
+  .io-panel textarea {
+    width: 100%;
+    min-height: 92px;
+    resize: vertical;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 12.5px;
+    line-height: 1.55;
+    color: var(--text);
+    background: var(--card);
+    border: 1.5px solid transparent;
+    border-radius: 10px;
+    padding: 9px 11px;
+    outline: none;
+  }
+
+  .io-panel textarea:focus { border-color: var(--accent); }
+
+  .io-tip {
+    margin: 8px 2px 0;
+    font-size: 12px;
+    line-height: 1.55;
+    color: var(--muted);
+  }
+
+  .io-tip code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 11.5px;
+    padding: 1px 5px;
+    border-radius: 5px;
+    background: var(--card);
+    color: var(--text);
+  }
+
+  .io-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 10px;
+    flex-wrap: wrap;
+  }
+
+  .io-actions .spacer { flex: 1; }
+
+  .io-primary {
+    border: none;
+    border-radius: 999px;
+    padding: 7px 16px;
+    font-family: inherit;
+    font-size: 13px;
+    font-weight: 600;
+    color: #fff;
+    background: linear-gradient(135deg, var(--accent), var(--accent-2));
+    cursor: pointer;
+    transition: filter 0.15s ease, transform 0.14s ease;
+  }
+
+  .io-primary:hover { filter: brightness(1.08); }
+  .io-primary:active { transform: scale(0.96); }
+
+  .io-ghost {
+    border: none;
+    background: transparent;
+    color: var(--muted);
+    font-family: inherit;
+    font-size: 13px;
+    padding: 7px 12px;
+    border-radius: 999px;
+    cursor: pointer;
+    transition: color 0.15s ease, background 0.15s ease;
+  }
+
+  .io-ghost:hover { color: var(--text); background: var(--card); }
+
+  /* ---------- 键盘流：整行可聚焦 ---------- */
+  li.item:focus {
+    outline: none;
+    background: var(--accent-soft);
+  }
+
+  li.item:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
+    background: var(--accent-soft);
+  }
+
+  /* 触屏设备点标题即可编辑（桌面端仍然只认双击） */
+  @media (hover: none) {
+    .label { cursor: text; }
+  }
+
+  /* ---------- 空状态引导 ---------- */
+  .empty-guide {
+    margin: 14px auto 0;
+    max-width: 322px;
+    text-align: left;
+    font-size: 12.5px;
+    line-height: 2;
+    color: var(--muted);
+  }
+
+  .empty-guide[hidden] { display: none; }
+
+  .empty-guide kbd {
+    font-family: inherit;
+    font-size: 11.5px;
+    padding: 1px 6px;
+    margin: 0 1px;
+    border-radius: 6px;
+    background: var(--accent-soft);
+    color: var(--text);
+  }
+
+  .empty-actions {
+    display: flex;
+    gap: 8px;
+    justify-content: center;
+    flex-wrap: wrap;
+    margin-top: 16px;
+  }
+
+  .empty-actions[hidden] { display: none; }
+
+  .empty-actions button {
+    border: none;
+    font-family: inherit;
+    font-size: 13px;
+    padding: 8px 15px;
+    border-radius: 999px;
+    cursor: pointer;
+    color: var(--accent);
+    background: var(--accent-soft);
+    transition: background 0.15s ease, box-shadow 0.15s ease, transform 0.14s ease;
+  }
+
+  .empty-actions button:hover {
+    background: var(--card);
+    box-shadow: 0 3px 10px rgba(0, 0, 0, 0.09);
+  }
+
+  .empty-actions button:active { transform: scale(0.96); }
+
+  /* 累计完成统计 */
+  footer .stats { color: var(--muted); }
+
   /* 触屏设备没有 hover，操作按钮需要常驻可见 */
   @media (hover: none) {
     .del,
@@ -738,9 +1053,15 @@
   @media (max-width: 420px) {
     header { padding: 22px 18px 14px; }
     .composer { padding: 0 18px; }
+    .meta-row { padding: 10px 18px 0; }
+    .search-row { padding: 12px 18px 0; }
+    .banner, .hint, .io-panel { margin-left: 18px; margin-right: 18px; }
     .toolbar { padding: 14px 18px 8px; }
+    .empty { padding: 32px 18px 38px; }
     footer { padding: 12px 18px 18px; }
     .toast { bottom: 14px; gap: 10px; padding: 10px 10px 10px 14px; }
+    /* 窄屏下把数据按钮的文字收进图标，避免换行挤压搜索框 */
+    .data-btn { padding: 7px 9px; font-size: 12px; }
   }
 </style>
 </head>
@@ -764,6 +1085,16 @@
         <span class="progress-fill" id="progressFill"></span>
       </div>
     </header>
+
+    <div class="banner" id="saveWarn" role="alert" hidden>
+      <span class="banner-text" id="saveWarnText">数据未能保存到本地</span>
+      <button type="button" id="saveWarnExport">立即导出</button>
+    </div>
+
+    <div class="hint" id="hint" hidden>
+      <span class="hint-text">小技巧：<b>双击</b>文字可改名 · 点左侧<b>圆点</b>设优先级 · 点右侧<b>日期</b>设截止 · 选中行后按<b>空格</b>勾选</span>
+      <button class="hint-close" id="hintClose" type="button" aria-label="不再显示此提示">✕</button>
+    </div>
 
     <form class="composer" id="composer" autocomplete="off">
       <input
@@ -797,6 +1128,37 @@
       </label>
     </div>
 
+    <div class="search-row">
+      <label class="search-field">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"
+          stroke-linecap="round" aria-hidden="true">
+          <circle cx="11" cy="11" r="7" /><path d="M20 20l-3.6-3.6" />
+        </svg>
+        <input type="search" id="searchInput" placeholder="搜索待办…" aria-label="搜索待办" />
+        <button class="search-clear" id="searchClear" type="button" aria-label="清空搜索" hidden>✕</button>
+      </label>
+      <div class="data-btns">
+        <button class="data-btn" id="exportBtn" type="button" title="导出为 JSON 备份">导出</button>
+        <button class="data-btn" id="importBtn" type="button" title="从 JSON 或 Markdown 导入">导入</button>
+        <button class="data-btn" id="copyMdBtn" type="button" title="复制为 Markdown 清单">复制 MD</button>
+      </div>
+    </div>
+
+    <div class="io-panel" id="ioPanel" hidden>
+      <textarea id="ioText" spellcheck="false" placeholder="粘贴 JSON 备份，或 Markdown 清单（- [ ] 待办 / - [x] 已完成）…"></textarea>
+      <p class="io-tip">
+        支持两种格式：本应用导出的 JSON，或 <code>- [ ] 文本</code> 形式的 Markdown 清单。
+        内容相同的条目会自动跳过，已导入的条目追加在列表末尾。
+      </p>
+      <div class="io-actions">
+        <button class="io-primary" id="ioConfirm" type="button">导入</button>
+        <button class="io-ghost" id="ioFileBtn" type="button">选择文件…</button>
+        <input type="file" id="ioFile" accept=".json,.txt,.md,application/json,text/plain" hidden />
+        <span class="spacer"></span>
+        <button class="io-ghost" id="ioCancel" type="button">关闭</button>
+      </div>
+    </div>
+
     <div class="toolbar">
       <div class="filters" role="group" aria-label="筛选待办">
         <button data-filter="all" class="active" type="button" aria-pressed="true">全部</button>
@@ -812,11 +1174,19 @@
     <div class="empty" id="empty">
       <span class="emoji" id="emptyEmoji" aria-hidden="true">🌿</span>
       <span id="emptyText">还没有待办，添加第一条吧</span>
+      <div class="empty-guide" id="emptyGuide">
+        · <b>双击</b>文字改名 ｜ 点左侧<b>圆点</b>改优先级 ｜ 点右侧<b>日期</b>设截止<br />
+        · 快捷键 <kbd>/</kbd> 或 <kbd>n</kbd> 聚焦输入框，<kbd>↑</kbd><kbd>↓</kbd> 选行、<kbd>空格</kbd> 勾选、<kbd>Del</kbd> 删除、<kbd>e</kbd> 改名
+      </div>
+      <div class="empty-actions" id="emptyActions">
+        <button type="button" id="sampleBtn">添加示例待办</button>
+      </div>
     </div>
 
     <footer>
       <span role="status" aria-live="polite">剩余 <strong id="left">0</strong> 项</span>
       <span class="overdue hidden" id="overdueInfo">逾期 <strong id="overdueCount">0</strong> 项</span>
+      <span class="stats" id="stats">累计完成 0 项</span>
       <span id="total">共 0 项</span>
     </footer>
   </main>
@@ -832,6 +1202,10 @@
 
   var STORE_KEY = "todo.items.v1";
   var THEME_KEY = "todo.theme.v1";
+  var FILTER_KEY = "todo.filter.v1";
+  var SCROLL_KEY = "todo.scroll.v1";
+  var STATS_KEY = "todo.stats.v1";
+  var HINT_KEY = "todo.hint.v1";
   /* 撤消有效期：5 秒内可一键恢复刚才删掉的内容 */
   var UNDO_MS = 5000;
 
@@ -860,6 +1234,25 @@
   var toastEl   = document.getElementById("toast");
   var toastMsg  = document.getElementById("toastMsg");
   var toastUndo = document.getElementById("toastUndo");
+  var searchInput = document.getElementById("searchInput");
+  var searchClear = document.getElementById("searchClear");
+  var exportBtn   = document.getElementById("exportBtn");
+  var importBtn   = document.getElementById("importBtn");
+  var copyMdBtn   = document.getElementById("copyMdBtn");
+  var ioPanel     = document.getElementById("ioPanel");
+  var ioText      = document.getElementById("ioText");
+  var ioConfirm   = document.getElementById("ioConfirm");
+  var ioFile      = document.getElementById("ioFile");
+  var ioFileBtn   = document.getElementById("ioFileBtn");
+  var ioCancel    = document.getElementById("ioCancel");
+  var saveWarnEl  = document.getElementById("saveWarn");
+  var saveWarnText = document.getElementById("saveWarnText");
+  var hintEl      = document.getElementById("hint");
+  var hintClose   = document.getElementById("hintClose");
+  var emptyGuide  = document.getElementById("emptyGuide");
+  var emptyActions = document.getElementById("emptyActions");
+  var sampleBtn   = document.getElementById("sampleBtn");
+  var statsEl     = document.getElementById("stats");
 
   var todos = [];
   var filter = "all";
@@ -869,6 +1262,17 @@
   var undoAction = null;
   var toastTimer = null;
   var themeMode = "auto";
+  /* 搜索关键词（已转小写） */
+  var query = "";
+  /* 累计完成统计：不随“清除已完成”消失，成就感不被抹掉 */
+  var stats = { total: 0, today: 0, day: todayKey() };
+  var saveFailed = false;
+  /* 键盘删除后希望落焦到哪一行 */
+  var pendingFocusIndex = null;
+  /* 无 hover 设备（触屏）：点标题即可编辑 */
+  var coarsePointer =
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(hover: none)").matches;
 
   /* ---------- 存储 ---------- */
   function load() {
@@ -879,20 +1283,83 @@
         todos = parsed
           .filter(function (t) { return t && typeof t.text === "string"; })
           .map(normalize);
+      } else if (parsed && Array.isArray(parsed.items)) {
+        /* 兼容导出文件被直接覆盖进 localStorage 的情况 */
+        todos = parsed.items
+          .filter(function (t) { return t && typeof t.text === "string"; })
+          .map(normalize);
       }
     } catch (e) {
       todos = [];
+      warnStore("无法读取本地存储（可能处于隐私模式），本次改动不会被保存");
     }
   }
 
+  /* 写入失败必须让用户知道：静默丢数据会直接摧毁信任 */
   function save() {
     try {
       localStorage.setItem(STORE_KEY, JSON.stringify(todos));
-    } catch (e) { /* 忽略隐私模式等导致的写入失败 */ }
+      if (saveFailed) {
+        saveFailed = false;
+        saveWarnEl.hidden = true;
+      }
+      return true;
+    } catch (e) {
+      warnStore("数据未能保存到本地（可能处于隐私模式或存储已满），请立即导出备份");
+      return false;
+    }
+  }
+
+  /* 只在状态变化时提示一次，避免每个操作都刷屏 */
+  function warnStore(message) {
+    if (saveFailed && saveWarnEl.hidden === false) return;
+    saveFailed = true;
+    saveWarnText.textContent = message;
+    saveWarnEl.hidden = false;
   }
 
   function uid() {
     return Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+  }
+
+  /* ---------- 累计完成统计 ---------- */
+  /* 目的：进度条会因“清除已完成”被打回 0%，但累计成就不应该跟着消失 */
+  function rollStatsDay() {
+    var key = todayKey();
+    if (stats.day !== key) {
+      stats.day = key;
+      stats.today = 0;
+    }
+  }
+
+  function loadStats() {
+    try {
+      var raw = localStorage.getItem(STATS_KEY);
+      var parsed = raw ? JSON.parse(raw) : null;
+      if (parsed && typeof parsed === "object") {
+        stats.total = Math.max(0, parseInt(parsed.total, 10) || 0);
+        stats.today = Math.max(0, parseInt(parsed.today, 10) || 0);
+      }
+    } catch (e) { /* 忽略隐私模式等导致的读取失败 */ }
+    rollStatsDay();
+  }
+
+  function saveStats() {
+    try { localStorage.setItem(STATS_KEY, JSON.stringify(stats)); } catch (e) { /* 忽略 */ }
+  }
+
+  function statsOnComplete() {
+    rollStatsDay();
+    stats.total += 1;
+    stats.today += 1;
+    saveStats();
+  }
+
+  /* 取消勾选只回收“今日”计数，累计值不倒退 */
+  function statsOnUncomplete() {
+    rollStatsDay();
+    stats.today = Math.max(0, stats.today - 1);
+    saveStats();
   }
 
   /* ---------- 数据规范化（含旧数据兼容） ---------- */
@@ -944,17 +1411,22 @@
     return !todo.done && !!todo.due && dayDiff(todayKey(), todo.due) < 0;
   }
 
-  function dueText(diff, key) {
-    if (diff < 0) return "逾期 " + Math.abs(diff) + " 天";
-    if (diff === 0) return "今天截止";
-    if (diff === 1) return "明天截止";
-    if (diff <= 6) return diff + " 天后";
+  /* 纯日期写法：今年的省略年份 */
+  function dateLabel(key) {
     var d = parseDateKey(key);
     var prefix = d.getFullYear() === new Date().getFullYear() ? "" : d.getFullYear() + "年";
     return prefix + (d.getMonth() + 1) + "月" + d.getDate() + "日";
   }
 
-  /* 返回 { text, state }；state 用于给徒标上色 */
+  function dueText(diff, key) {
+    if (diff < 0) return "逾期 " + Math.abs(diff) + " 天";
+    if (diff === 0) return "今天截止";
+    if (diff === 1) return "明天截止";
+    if (diff <= 6) return diff + " 天后";
+    return dateLabel(key);
+  }
+
+  /* 返回 { text, state }；state 用于给徽标上色 */
   function dueMeta(todo) {
     if (!todo.due) return null;
     var diff = dayDiff(todayKey(), todo.due);
@@ -964,7 +1436,9 @@
       else if (diff === 0) state = "is-today";
       else if (diff <= 2) state = "is-soon";
     }
-    return { text: dueText(diff, todo.due), state: state, diff: diff, key: todo.due };
+    /* 已完成的条目不再说“逾期 N 天”，改为只显示日期，语义更准确 */
+    var text = todo.done ? dateLabel(todo.due) : dueText(diff, todo.due);
+    return { text: text, state: state, diff: diff, key: todo.due };
   }
 
   /* ---------- 操作 ---------- */
@@ -1007,7 +1481,11 @@
 
   function toggleTodo(id) {
     var target = findTodo(id);
-    if (target) updateTodo(id, { done: !target.done });
+    if (!target) return;
+    /* 先记统计，再触发重绘（updateTodo 内部会 render，统计行才能拿到新值） */
+    if (target.done) statsOnUncomplete();
+    else statsOnComplete();
+    updateTodo(id, { done: !target.done });
   }
 
   /* 点击优先级圆点：无 -> 低 -> 中 -> 高 -> 无 */
@@ -1105,15 +1583,22 @@
   }
 
   /* 同一时间只保留一个可撤销动作，新的删除会结束上一个 */
-  function offerUndo(message, undo) {
-    undoAction = undo;
+  function offerUndo(message, undo, duration) {
+    undoAction = undo || null;
+    /* 不传 undo 时就是一条纯提示，把撤销按钮收起来 */
+    toastUndo.hidden = !undo;
     toastMsg.textContent = message;
     toastEl.hidden = false;
     toastEl.style.animation = "none";
     void toastEl.offsetWidth;   /* 重新触发入场动画 */
     toastEl.style.animation = "";
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(hideToast, UNDO_MS);
+    toastTimer = setTimeout(hideToast, duration || (undo ? UNDO_MS : 2800));
+  }
+
+  /* 纯提示：没有可撤销的动作 */
+  function notify(message) {
+    offerUndo(message, null);
   }
 
   function hideToast() {
@@ -1129,14 +1614,78 @@
   });
 
   /* ---------- 渲染 ---------- */
+  function matchesQuery(todo) {
+    if (!query) return true;
+    return todo.text.toLowerCase().indexOf(query) >= 0;
+  }
+
+  /* 逆期项自动上浮：最紧急的事不应该埋在列表底部 */
+  function floatOverdue(items) {
+    var overdue = [];
+    var rest = [];
+    items.forEach(function (t) { (isOverdue(t) ? overdue : rest).push(t); });
+    return overdue.concat(rest);
+  }
+
   function visibleTodos() {
-    if (filter === "active") return todos.filter(function (t) { return !t.done; });
-    if (filter === "done")   return todos.filter(function (t) { return t.done; });
-    return todos;
+    var items = todos.filter(matchesQuery);
+    if (filter === "active") {
+      items = items.filter(function (t) { return !t.done; });
+    } else if (filter === "done") {
+      items = items.filter(function (t) { return t.done; });
+    }
+    return floatOverdue(items);
+  }
+
+  /* 整表重绘会丢焦点，先记住刚才操作的是哪个控件，渲染完再还回去 */
+  var FOCUS_SELECTOR = {
+    check: ".check",
+    prio: ".prio-btn",
+    due: ".due-badge, .due-add",
+    del: ".del"
+  };
+
+  /* 只记录最近一次操作是键盘还是指针：焦点还原只在键盘操作时生效，
+     否则鼠标用户点完之后，那一行会因 :focus-within 一直亮着删除按钮 */
+  var keyboardNav = false;
+  document.addEventListener("keydown", function () { keyboardNav = true; }, true);
+  document.addEventListener("pointerdown", function () { keyboardNav = false; }, true);
+
+  function captureFocus() {
+    if (!keyboardNav) return null;
+    var active = document.activeElement;
+    if (!active || !listEl.contains(active)) return null;
+    var row = active.closest ? active.closest("li.item") : null;
+    if (!row) return null;
+    /* 整行自身获得焦点（键盘流用 ↑↓ 选行）也记为一种待还原的状态 */
+    var act = active === row ? "row" : (active.dataset ? active.dataset.act : null);
+    if (!act) return null;
+    return { id: row.dataset.id, act: act };
+  }
+
+  function restoreFocus(target) {
+    if (!target) return;
+    var rows = listEl.children;
+    var row = null;
+    for (var i = 0; i < rows.length; i++) {
+      if (rows[i].dataset.id === target.id) { row = rows[i]; break; }
+    }
+    /* 原来那条已经不在列表里了（被筛掉或删掉）：退到第一条，列表空了就回输入框 */
+    if (!row) {
+      var first = listEl.querySelector(".check");
+      if (first) first.focus();
+      else inputEl.focus();
+      return;
+    }
+    if (target.act === "row") { row.focus(); return; }
+    var el = row.querySelector(FOCUS_SELECTOR[target.act] || ".check");
+    if (el) el.focus();
   }
 
   function render() {
+    rollStatsDay();   /* 跨天时把“今日完成”归零 */
     var items = visibleTodos();
+    var focusTarget = captureFocus();
 
     listEl.innerHTML = "";
     items.forEach(function (todo) {
@@ -1147,18 +1696,34 @@
     var leftCount = todos.length - doneCount;
     var overdueNum = todos.filter(isOverdue).length;
 
+    /* 没有已完成条目时置灰“清除已完成”（顺便退出二次确认态） */
+    if (doneCount === 0) {
+      if (!clearBtn.disabled) { resetClearBtn(); clearBtn.disabled = true; }
+    } else {
+      clearBtn.disabled = false;
+    }
+
     leftEl.textContent  = String(leftCount);
     totalEl.textContent = "共 " + todos.length + " 项" +
       (doneCount ? " · 已完成 " + doneCount : "");
+    /* 累计/今日完成：即使“清除已完成”把进度条打回 0%，成就依然在 */
+    statsEl.textContent = "累计完成 " + stats.total + " 项" +
+      (stats.today ? " · 今日 " + stats.today : "");
+    searchClear.hidden = !searchInput.value;
 
     overdueInfo.classList.toggle("hidden", overdueNum === 0);
     overdueCountEl.textContent = String(overdueNum);
 
     emptyEl.classList.toggle("hidden", items.length !== 0);
     if (items.length === 0) {
-      emptyEmoji.textContent = todos.length === 0 ? "🌿" : "✨";
-      emptyText.textContent =
-        todos.length === 0 ? "还没有待办，添加第一条吧" : "这里空空如也";
+      var noData = todos.length === 0;
+      emptyEmoji.textContent = noData ? "🌿" : (query ? "🔍" : "✨");
+      emptyText.textContent = noData
+        ? "还没有待办，添加第一条吧"
+        : (query ? "没有匹配「" + query + "」的待办" : "这里空空如也");
+      /* 引导与示例只在真正空库时出现，避免筛选/搜索时误导 */
+      emptyGuide.hidden = !noData;
+      emptyActions.hidden = !noData;
     }
 
     addBtn.disabled = inputEl.value.trim().length === 0;
@@ -1175,6 +1740,17 @@
 
     /* 入场动画只在本次渲染生效 */
     lastAddedId = null;
+
+    renderedDayKey = todayKey();
+    /* 键盘删除后把焦点交给“补位”上来的那一行，而不是丢回文档根节点 */
+    if (pendingFocusIndex !== null) {
+      var wanted = pendingFocusIndex;
+      pendingFocusIndex = null;
+      if (items.length) focusRow(wanted);
+      else inputEl.focus();
+    } else {
+      restoreFocus(focusTarget);
+    }
   }
 
   var CHECK_SVG =
@@ -1191,6 +1767,8 @@
       (todo.id === lastAddedId ? " is-new" : "");
     li.dataset.id = todo.id;
     if (todo.priority) li.dataset.prio = todo.priority;
+    /* 整行可编程聚焦，供键盘流（↑↓ 选行）使用 */
+    li.tabIndex = -1;
 
     var check = document.createElement("button");
     check.type = "button";
@@ -1200,6 +1778,7 @@
     check.setAttribute("aria-label", todo.done ? "标记为未完成" : "标记为已完成");
     check.title = todo.done ? "标记为未完成" : "标记为已完成";
     check.innerHTML = CHECK_SVG;
+    check.dataset.act = "check";
     check.addEventListener("click", function () { toggleTodo(todo.id); });
 
     var prio = document.createElement("button");
@@ -1207,6 +1786,7 @@
     prio.className = "prio-btn";
     prio.title = "优先级：" + (PRIORITY_LABEL[todo.priority] || "无") + "（点击切换）";
     prio.setAttribute("aria-label", prio.title);
+    prio.dataset.act = "prio";
     var swatch = document.createElement("span");
     swatch.className = "swatch";
     prio.appendChild(swatch);
@@ -1217,6 +1797,10 @@
     label.textContent = todo.text;
     label.title = todo.text + "（双击可编辑）";
     label.addEventListener("dblclick", function () { startEdit(li, todo); });
+    if (coarsePointer) {
+      /* 触屏上双击会被双指缩放抢走手势，单击即进入编辑 */
+      label.addEventListener("click", function () { startEdit(li, todo); });
+    }
 
     var dueBadge = null;
     if (meta) {
@@ -1224,7 +1808,7 @@
       dueBadge.type = "button";
       dueBadge.className = "due-badge" + (meta.state ? " " + meta.state : "");
       dueBadge.textContent = meta.text;
-      dueBadge.title = "截止 " + meta.key + "（点击修改）";
+      dueBadge.title = "截止 " + dateLabel(meta.key) + "（点击修改）";
       dueBadge.setAttribute("aria-label", dueBadge.title);
       dueBadge.addEventListener("click", function () { startDueEdit(li, todo); });
     } else {
@@ -1236,11 +1820,13 @@
       dueBadge.setAttribute("aria-label", "为这条待办设置截止日期");
       dueBadge.addEventListener("click", function () { startDueEdit(li, todo); });
     }
+    dueBadge.dataset.act = "due";
 
     var del = document.createElement("button");
     del.type = "button";
     del.className = "del";
     del.title = "删除";
+    del.dataset.act = "del";
     del.setAttribute("aria-label", "删除这条待办");
     del.innerHTML =
       '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" ' +
@@ -1256,6 +1842,11 @@
     li.appendChild(dueBadge);
     li.appendChild(del);
     return li;
+  }
+
+  /* 中文/日文输入法用回车确认候选词时，不应该被当成“提交” */
+  function isComposingEvent(e) {
+    return e.isComposing === true || e.keyCode === 229;
   }
 
   /* 双击内联编辑 */
@@ -1290,6 +1881,7 @@
     }
 
     input.addEventListener("keydown", function (e) {
+      if (isComposingEvent(e)) return;
       if (e.key === "Enter")  { e.preventDefault(); commit(true); }
       if (e.key === "Escape") { e.preventDefault(); commit(false); }
     });
@@ -1304,6 +1896,7 @@
     input.type = "date";
     input.className = "due-edit";
     input.value = todo.due || "";
+    input.dataset.act = "due";
     input.setAttribute("aria-label", "截止日期");
 
     var target = li.querySelector(".due-badge") || li.querySelector(".due-add");
@@ -1327,6 +1920,7 @@
 
     input.addEventListener("change", function () { commit(true); });
     input.addEventListener("keydown", function (e) {
+      if (isComposingEvent(e)) return;
       if (e.key === "Enter")  { e.preventDefault(); commit(true); }
       if (e.key === "Escape") { e.preventDefault(); commit(false); }
     });
@@ -1386,6 +1980,8 @@
 
   /* ⌨️ “/” 或 “n” 快速聚焦输入框 */
   document.addEventListener("keydown", function (e) {
+    /* 输入法组合中的击键（如拼音的 n）不算快捷键 */
+    if (isComposingEvent(e)) return;
     if (e.metaKey || e.ctrlKey || e.altKey) return;
     if (e.key !== "/" && e.key !== "n" && e.key !== "N") return;
     var el = document.activeElement;
@@ -1403,6 +1999,14 @@
       btn.classList.toggle("active", on);
       btn.setAttribute("aria-pressed", on ? "true" : "false");
     });
+    /* 和主题一样持久化：刷新后不应该莫名其妙回到“全部” */
+    try { localStorage.setItem(FILTER_KEY, value); } catch (e) { /* 忽略 */ }
+  }
+
+  function loadFilter() {
+    var saved = null;
+    try { saved = localStorage.getItem(FILTER_KEY); } catch (e) { /* 忽略 */ }
+    if (saved === "all" || saved === "active" || saved === "done") applyFilter(saved);
   }
 
   function setFilter(value) {
@@ -1411,12 +2015,21 @@
   }
 
   /* ---------- 事件绑定 ---------- */
+  /* 当前选中的优先级（“无”视作 null） */
+  function activePriority() {
+    var chip = document.querySelector(".prio-chip.active");
+    return chip && chip.dataset.prio !== "none" ? chip.dataset.prio : null;
+  }
+
+  /* 输入法组合期间按回车是在选词，不是在提交 */
+  var composing = false;
+  inputEl.addEventListener("compositionstart", function () { composing = true; });
+  inputEl.addEventListener("compositionend", function () { composing = false; });
+
   formEl.addEventListener("submit", function (e) {
     e.preventDefault();
-    var active = document.querySelector(".prio-chip.active");
-    var priority = active && active.dataset.prio !== "none" ? active.dataset.prio : null;
-
-    addTodo(inputEl.value, priority, dueInput.value || null);
+    if (composing || isComposingEvent(e)) return;
+    addTodo(inputEl.value, activePriority(), dueInput.value || null);
 
     inputEl.value = "";
     dueInput.value = "";
@@ -1436,7 +2049,8 @@
   /* Esc：一键清空输入框、截止日期与优先级选择 */
   inputEl.addEventListener("keydown", function (e) {
     if (e.key !== "Escape") return;
-    if (!inputEl.value && !dueInput.value) return;
+    /* 只选了优先级但没输入文字时，Esc 也要能把优先级复位 */
+    if (!inputEl.value && !dueInput.value && !activePriority()) return;
     inputEl.value = "";
     dueInput.value = "";
     setActivePrio("none");
@@ -1449,17 +2063,355 @@
 
   clearBtn.addEventListener("click", clearCompleted);
 
-  /* 跨天时重新计算“逾期/今天”状态 */
+  /* 跨天时重新计算“逾期/今天”状态。
+     以前每次切回窗口都会整表重绘，会把正在进行的行内编辑冲掉，
+     所以只在日期真的变了、且没有编辑进行中时才刷新 */
+  var renderedDayKey = todayKey();
   function refreshIfNeeded() {
-    if (!document.hidden) render();
+    if (document.hidden) return;
+    if (todayKey() === renderedDayKey) return;
+    if (listEl.querySelector(".edit-input, .due-edit")) return;
+    render();
   }
   document.addEventListener("visibilitychange", refreshIfNeeded);
   window.addEventListener("focus", refreshIfNeeded);
 
+  /* ---------- 键盘流：↑↓ 选行、空格勾选、Del 删除、e 改名 ---------- */
+  function rowIndex(li) {
+    var rows = listEl.children;
+    for (var i = 0; i < rows.length; i++) {
+      if (rows[i] === li) return i;
+    }
+    return -1;
+  }
+
+  function focusRow(index) {
+    var rows = listEl.children;
+    if (!rows.length) { inputEl.focus(); return; }
+    var i = Math.max(0, Math.min(index, rows.length - 1));
+    rows[i].focus();
+  }
+
+  listEl.addEventListener("keydown", function (e) {
+    if (isComposingEvent(e)) return;
+    var row = e.target.closest ? e.target.closest("li.item") : null;
+    if (!row) return;
+    var tag = e.target.tagName;
+    var todo = findTodo(row.dataset.id);
+    if (!todo) return;
+    var idx = rowIndex(row);
+
+    if (e.key === "ArrowDown") { e.preventDefault(); focusRow(idx + 1); return; }
+    if (e.key === "ArrowUp")   { e.preventDefault(); focusRow(idx - 1); return; }
+    if (e.key === "Escape")    { e.preventDefault(); inputEl.focus(); return; }
+
+    /* 焦点在按钮/输入框上时，空格与回车交给它们自己的原生行为 */
+    if (tag === "BUTTON" || tag === "INPUT") return;
+
+    if (e.key === " " || e.key === "Spacebar" || e.key === "Enter") {
+      e.preventDefault();
+      toggleTodo(todo.id);
+      focusRow(idx);
+      return;
+    }
+
+    if (e.key === "Delete" || e.key === "Backspace") {
+      e.preventDefault();
+      pendingFocusIndex = idx;   /* 删除后让下一行接住焦点 */
+      removeTodo(todo.id, row);
+      return;
+    }
+
+    if (e.key === "e" || e.key === "E") {
+      e.preventDefault();
+      startEdit(row, todo);
+    }
+  });
+
+  /* ---------- 搜索 ---------- */
+  function clearSearch() {
+    searchInput.value = "";
+    query = "";
+    searchClear.hidden = true;
+    render();
+    searchInput.focus();
+  }
+
+  searchInput.addEventListener("input", function () {
+    query = searchInput.value.trim().toLowerCase();
+    searchClear.hidden = !searchInput.value;
+    render();
+  });
+
+  searchInput.addEventListener("keydown", function (e) {
+    if (e.key === "Escape" && searchInput.value) {
+      e.preventDefault();
+      clearSearch();
+    }
+  });
+
+  searchClear.addEventListener("click", clearSearch);
+
+  /* ---------- 滚动位置：下次打开还在原处 ---------- */
+  var scrollTimer = null;
+  listEl.addEventListener("scroll", function () {
+    clearTimeout(scrollTimer);
+    scrollTimer = setTimeout(function () {
+      try { localStorage.setItem(SCROLL_KEY, String(listEl.scrollTop)); } catch (e) { /* 忽略 */ }
+    }, 200);
+  });
+
+  function restoreScrollOnce() {
+    var saved = null;
+    try { saved = localStorage.getItem(SCROLL_KEY); } catch (e) { /* 忽略 */ }
+    var top = parseInt(saved, 10);
+    if (top > 0) listEl.scrollTop = top;
+  }
+
+  /* ---------- 数据：导出 / 导入 / 复制为 Markdown ---------- */
+  function download(filename, text, mime) {
+    try {
+      var blob = new Blob([text], { type: mime || "application/json" });
+      var url = URL.createObjectURL(blob);
+      var a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function exportJSON() {
+    var payload = {
+      app: "todo.html",
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      items: todos
+    };
+    var text = JSON.stringify(payload, null, 2);
+    var name = "todo-backup-" + todayKey() + ".json";
+    if (download(name, text, "application/json")) {
+      notify("已导出 " + todos.length + " 项到 " + name);
+    } else {
+      /* 下载被拦时退回“手动复制”，不能让用户没路可走 */
+      ioText.value = text;
+      openIoPanel();
+      notify("下载被浏览器阻止，请从下方文本框手动复制");
+    }
+  }
+
+  function toMarkdown() {
+    return todos.map(function (t) {
+      var meta = [];
+      if (t.priority) meta.push("!" + PRIORITY_LABEL[t.priority]);
+      if (t.due) meta.push("@" + t.due);
+      return (t.done ? "- [x] " : "- [ ] ") + t.text +
+        (meta.length ? "  " + meta.join(" ") : "");
+    }).join("\n");
+  }
+
+  function copyText(text) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      return navigator.clipboard.writeText(text);
+    }
+    return new Promise(function (resolve, reject) {
+      try {
+        var ta = document.createElement("textarea");
+        ta.value = text;
+        ta.setAttribute("readonly", "");
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        var ok = document.execCommand("copy");
+        document.body.removeChild(ta);
+        if (ok) resolve(); else reject(new Error("copy failed"));
+      } catch (err) { reject(err); }
+    });
+  }
+
+  function copyMarkdown() {
+    var text = toMarkdown();
+    if (!text) { notify("列表是空的，没有可复制的内容"); return; }
+    copyText(text).then(function () {
+      notify("已复制 " + todos.length + " 项为 Markdown");
+    }, function () {
+      ioText.value = text;
+      openIoPanel();
+      notify("自动复制失败，请从下方文本框手动复制");
+    });
+  }
+
+  /* Markdown 清单：- [ ] / - [x] / 1. [ ]，兼容导出时的 !高 与 @日期 后缀 */
+  var MD_RE = /^\s*(?:[-*+]|\d+[.)])\s+\[( |x|X)\]\s+(.*)$/;
+
+  function parseMarkdown(text) {
+    var out = [];
+    text.split(/\r?\n/).forEach(function (line) {
+      var m = line.match(MD_RE);
+      if (!m) return;
+      var body = m[2];
+      var priority = null;
+      var due = null;
+      /* 两个后缀的先后顺序不固定（!高 @日期 或 @日期 !高），循环剥离直到稳定 */
+      var prev = null;
+      while (prev !== body) {
+        prev = body;
+        body = body.replace(/\s+@(\d{4}-\d{2}-\d{2})\s*$/, function (_, key) {
+          due = key;
+          return "";
+        });
+        body = body.replace(/\s+!(高|中|低)\s*$/, function (_, label) {
+          priority = label === "高" ? "high" : (label === "中" ? "medium" : "low");
+          return "";
+        });
+      }
+      body = body.trim();
+      if (!body) return;
+      out.push(normalize({
+        text: body,
+        done: m[1].toLowerCase() === "x",
+        priority: priority,
+        due: due
+      }));
+    });
+    return out;
+  }
+
+  function dedupeKey(t) {
+    return t.text.trim() + "\u0000" + (t.due || "") + "\u0000" + (t.priority || "");
+  }
+
+  /* 追加式导入 + 文本去重，避免同一份备份导两次变成双份 */
+  function importItems(items, label) {
+    if (!items.length) { notify("没有解析到可导入的内容"); return false; }
+    var seen = {};
+    todos.forEach(function (t) { seen[dedupeKey(t)] = true; });
+    var added = [];
+    items.forEach(function (raw) {
+      var item = normalize(raw);
+      if (!item.text) return;
+      var key = dedupeKey(item);
+      if (seen[key]) return;
+      seen[key] = true;
+      added.push(item);
+    });
+    if (!added.length) {
+      notify("这 " + items.length + " 项都已经在列表里了");
+      return false;
+    }
+    todos = todos.concat(added);   /* 追加在末尾，保持“新增在最前”的惯例 */
+    save();
+    render();
+    notify("已导入 " + added.length + " 项" + (label ? "（来自 " + label + "）" : ""));
+    return true;
+  }
+
+  function importFromText(text) {
+    var raw = String(text || "").trim();
+    if (!raw) { notify("请先粘贴内容或选择一个文件"); return false; }
+    if (raw.charAt(0) === "{" || raw.charAt(0) === "[") {
+      var parsed = null;
+      try {
+        parsed = JSON.parse(raw);
+      } catch (e) {
+        notify("JSON 解析失败，请确认是不是完整的备份文件");
+        return false;
+      }
+      var list = null;
+      if (Array.isArray(parsed)) list = parsed;
+      else if (parsed && Array.isArray(parsed.items)) list = parsed.items;
+      if (!list) { notify("这份 JSON 里没有找到 items 数组"); return false; }
+      return importItems(list, "JSON");
+    }
+    var mdItems = parseMarkdown(raw);
+    if (!mdItems.length) { notify("没找到 Markdown 清单，需要 - [ ] 这样的行"); return false; }
+    return importItems(mdItems, "Markdown");
+  }
+
+  function openIoPanel() {
+    ioPanel.hidden = false;
+    ioText.focus();
+  }
+
+  function closeIoPanel() {
+    ioPanel.hidden = true;
+    ioText.value = "";
+  }
+
+  importBtn.addEventListener("click", function () {
+    if (ioPanel.hidden) openIoPanel(); else closeIoPanel();
+  });
+  ioCancel.addEventListener("click", closeIoPanel);
+  exportBtn.addEventListener("click", exportJSON);
+  copyMdBtn.addEventListener("click", copyMarkdown);
+
+  var saveWarnExport = document.getElementById("saveWarnExport");
+  saveWarnExport.addEventListener("click", exportJSON);
+
+  ioConfirm.addEventListener("click", function () {
+    if (importFromText(ioText.value)) closeIoPanel();
+  });
+
+  ioFileBtn.addEventListener("click", function () { ioFile.click(); });
+
+  ioFile.addEventListener("change", function () {
+    var file = ioFile.files && ioFile.files[0];
+    if (!file) return;
+    var reader = new FileReader();
+    reader.onload = function () {
+      ioText.value = String(reader.result || "");
+      if (importFromText(ioText.value)) closeIoPanel();
+    };
+    reader.onerror = function () { notify("文件读取失败"); };
+    reader.readAsText(file);
+    ioFile.value = "";
+  });
+
+  document.addEventListener("keydown", function (e) {
+    if (e.key === "Escape" && !ioPanel.hidden) closeIoPanel();
+  });
+
+  /* ---------- 首次使用引导 ---------- */
+  function markHintSeen() {
+    hintEl.hidden = true;
+    try { localStorage.setItem(HINT_KEY, "1"); } catch (e) { /* 忽略 */ }
+  }
+
+  function initHint() {
+    var seen = false;
+    try { seen = localStorage.getItem(HINT_KEY) === "1"; } catch (e) { /* 忽略 */ }
+    /* 空列表时已有空状态引导，不叠第二条提示 */
+    hintEl.hidden = seen || todos.length === 0;
+  }
+
+  hintClose.addEventListener("click", markHintSeen);
+
+  /* 一键生成示例：让新用户在 3 秒内看懂优先级 / 截止日期 / 勾选 */
+  function addSamples() {
+    var tomorrow = dateKey(new Date(Date.now() + 86400000));
+    /* addTodo 用 unshift，倒着调用才能让示例按阅读顺序排列 */
+    addTodo("双击文字改名、点左边的圆圈勾选完成", null, null);
+    addTodo("点右边的日期可以设截止（这条明天到期）", null, tomorrow);
+    addTodo("点最左边的圆点可以改优先级（这条是高）", "high", null);
+    markHintSeen();
+  }
+
+  sampleBtn.addEventListener("click", addSamples);
+
   /* ---------- 启动 ---------- */
   loadTheme();
   load();
+  loadStats();
+  loadFilter();
   render();
+  initHint();
+  restoreScrollOnce();
   addBtn.disabled = true;
   inputEl.focus();
 })();

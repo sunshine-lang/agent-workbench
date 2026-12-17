@@ -1,5 +1,6 @@
 import { exec } from "node:child_process"
 
+import { commandApprovalReason } from "@/lib/command-policy"
 import { ensureWorkspace, WORKSPACE_ROOT } from "@/lib/workspace-fs"
 
 const TIMEOUT_MS = 15_000
@@ -11,7 +12,7 @@ function truncate(text: string) {
 }
 
 export async function POST(req: Request) {
-  let body: { command?: unknown }
+  let body: { command?: unknown; confirmed?: unknown; mode?: unknown }
   try {
     body = await req.json()
   } catch {
@@ -21,6 +22,13 @@ export async function POST(req: Request) {
   const command = typeof body.command === "string" ? body.command.trim() : ""
   if (!command) {
     return Response.json({ error: "Command is required." }, { status: 400 })
+  }
+
+  const gate = body.mode === "ask" ? "ask" : "assist"
+  const reason =
+    body.mode === "full" ? null : commandApprovalReason(command, gate)
+  if (reason && body.confirmed !== true) {
+    return Response.json({ error: reason }, { status: 403 })
   }
 
   await ensureWorkspace()

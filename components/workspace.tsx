@@ -4,8 +4,7 @@ import * as React from "react"
 import {
   LoaderIcon,
   MessageSquareIcon,
-  PanelLeftCloseIcon,
-  PanelLeftOpenIcon,
+  MoreHorizontalIcon,
   PanelRightOpenIcon,
   PencilIcon,
   PinIcon,
@@ -14,9 +13,7 @@ import {
   Trash2Icon,
 } from "lucide-react"
 
-import { type GatewayModel } from "@/lib/models"
 import {
-  buildExtraSystemPrompt,
   DEFAULT_SETTINGS,
   getEffectiveModels,
   loadSettings,
@@ -34,13 +31,38 @@ import {
 import { SettingsDialog } from "@/components/settings-dialog"
 import { WorkspacePanel } from "@/components/workspace-panel"
 import { Button } from "@/components/ui/button"
-import { cn } from "@/lib/utils"
-
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
+import {
+  Sidebar,
+  SidebarContent,
+  SidebarFooter,
+  SidebarGroup,
+  SidebarGroupContent,
+  SidebarGroupLabel,
+  SidebarHeader,
+  SidebarInput,
+  SidebarInset,
+  SidebarMenu,
+  SidebarMenuAction,
+  SidebarMenuButton,
+  SidebarMenuItem,
+  SidebarProvider,
+  SidebarRail,
+  SidebarSeparator,
+  SidebarTrigger,
+  useSidebar,
+} from "@/components/ui/sidebar"
 interface Session {
   id: string
   title: string
   customTitle?: boolean
   pinned?: boolean
+  pinnedAt?: number
   updatedAt: number
   messages: ChatUIMessage[]
 }
@@ -74,6 +96,212 @@ function groupLabel(s: Session) {
 
 const GROUP_ORDER = ["已置顶", "今天", "昨天", "近 7 天", "更早"]
 
+function withPinTime(session: Session): Session {
+  if (!session.pinned) return session
+  if (typeof session.pinnedAt === "number") return session
+  return { ...session, pinnedAt: session.updatedAt }
+}
+
+function compareSessions(a: Session, b: Session) {
+  if (a.pinned && b.pinned) {
+    return (b.pinnedAt ?? 0) - (a.pinnedAt ?? 0)
+  }
+  return b.updatedAt - a.updatedAt
+}
+
+function SessionSidebarToggle() {
+  const { open, isMobile } = useSidebar()
+
+  if (isMobile) {
+    return (
+      <div className="flex h-11 shrink-0 items-center px-2">
+        <SidebarTrigger aria-label="打开会话列表" />
+      </div>
+    )
+  }
+
+  if (open) return null
+
+  return (
+    <SidebarTrigger
+      aria-label="展开侧边栏"
+      className="absolute top-3 left-3 z-10"
+    />
+  )
+}
+
+function SessionSidebar({
+  query,
+  onQueryChange,
+  onCreate,
+  groups,
+  activeId,
+  editingId,
+  busyId,
+  onSelect,
+  onRenameStart,
+  onRenameCancel,
+  onRenameCommit,
+  onTogglePin,
+  onDelete,
+  userName,
+  apiStatus,
+  onOpenSettings,
+}: {
+  query: string
+  onQueryChange: (value: string) => void
+  onCreate: () => void
+  groups: Array<{ label: string; items: Session[] }>
+  activeId: string
+  editingId: string | null
+  busyId: string | null
+  onSelect: (id: string) => void
+  onRenameStart: (id: string) => void
+  onRenameCancel: () => void
+  onRenameCommit: (id: string, title: string) => void
+  onTogglePin: (id: string, pinned: boolean) => void
+  onDelete: (id: string) => void
+  userName: string
+  apiStatus: ApiStatus
+  onOpenSettings: (tab?: SettingsTab) => void
+}) {
+  const { isMobile, setOpenMobile } = useSidebar()
+
+  function closeIfMobile() {
+    if (isMobile) setOpenMobile(false)
+  }
+
+  return (
+    <Sidebar collapsible="offcanvas">
+      <SidebarHeader>
+        <div className="flex items-center gap-2">
+          <Button
+            variant="secondary"
+            className="flex-1"
+            onClick={() => {
+              onCreate()
+              closeIfMobile()
+            }}
+          >
+            <PlusIcon data-icon="inline-start" />
+            新建会话
+          </Button>
+          <SidebarTrigger aria-label="收起侧边栏" />
+        </div>
+        <div className="relative">
+          <SearchIcon className="pointer-events-none absolute top-2 left-2.5 size-4 opacity-50" />
+          <SidebarInput
+            value={query}
+            onChange={(event) => onQueryChange(event.target.value)}
+            placeholder="搜索会话"
+            aria-label="搜索会话"
+            className="pl-8"
+          />
+        </div>
+      </SidebarHeader>
+      <SidebarContent>
+        {groups.length === 0 && (
+          <p className="px-4 py-2 text-sm text-sidebar-foreground/70">
+            没有匹配的会话
+          </p>
+        )}
+        {groups.map((group) => (
+          <SidebarGroup key={group.label}>
+            <SidebarGroupLabel>{group.label}</SidebarGroupLabel>
+            <SidebarGroupContent>
+              <SidebarMenu>
+                {group.items.map((session) => (
+                  <SidebarMenuItem key={session.id}>
+                    {editingId === session.id ? (
+                      <SidebarInput
+                        autoFocus
+                        defaultValue={session.title}
+                        aria-label="会话标题"
+                        onBlur={(event) =>
+                          onRenameCommit(session.id, event.target.value)
+                        }
+                        onKeyDown={(event) => {
+                          if (event.key === "Enter") event.currentTarget.blur()
+                          if (event.key === "Escape") onRenameCancel()
+                        }}
+                      />
+                    ) : (
+                      <SidebarMenuButton
+                        isActive={session.id === activeId}
+                        onClick={() => {
+                          onSelect(session.id)
+                          closeIfMobile()
+                        }}
+                        onDoubleClick={() => onRenameStart(session.id)}
+                      >
+                        {busyId === session.id ? (
+                          <LoaderIcon className="animate-spin" />
+                        ) : session.pinned ? (
+                          <PinIcon className="opacity-60" />
+                        ) : (
+                          <MessageSquareIcon className="opacity-60" />
+                        )}
+                        <span>{session.title}</span>
+                      </SidebarMenuButton>
+                    )}
+                    {editingId !== session.id && (
+                      <DropdownMenu>
+                        <DropdownMenuTrigger
+                          render={
+                            <SidebarMenuAction
+                              showOnHover
+                              aria-label="会话操作"
+                            />
+                          }
+                        >
+                          <MoreHorizontalIcon />
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent side="right" align="start">
+                          <DropdownMenuItem
+                            onClick={() =>
+                              onTogglePin(session.id, !session.pinned)
+                            }
+                          >
+                            <PinIcon />
+                            {session.pinned ? "取消置顶" : "置顶"}
+                          </DropdownMenuItem>
+                          <DropdownMenuItem
+                            onClick={() => onRenameStart(session.id)}
+                          >
+                            <PencilIcon />
+                            重命名
+                          </DropdownMenuItem>
+                          <DropdownMenuItem
+                            variant="destructive"
+                            onClick={() => onDelete(session.id)}
+                          >
+                            <Trash2Icon />
+                            删除
+                          </DropdownMenuItem>
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                    )}
+                  </SidebarMenuItem>
+                ))}
+              </SidebarMenu>
+            </SidebarGroupContent>
+          </SidebarGroup>
+        ))}
+      </SidebarContent>
+      <SidebarSeparator />
+      <SidebarFooter>
+        <NavUser
+          className="border-t-0 p-0 pt-0"
+          userName={userName}
+          apiStatus={apiStatus}
+          onOpenSettings={onOpenSettings}
+        />
+      </SidebarFooter>
+      <SidebarRail />
+    </Sidebar>
+  )
+}
+
 function collectFilePaths(nodes: WorkspaceTreeNode[]): string[] {
   const paths: string[] = []
   for (const node of nodes) {
@@ -86,16 +314,17 @@ function collectFilePaths(nodes: WorkspaceTreeNode[]): string[] {
   return paths
 }
 
-export function Workspace({ models }: { models: GatewayModel[] }) {
+export function Workspace() {
   const [sessions, setSessions] = React.useState<Session[]>([])
   const [activeId, setActiveId] = React.useState("")
   const [ready, setReady] = React.useState(false)
   const [query, setQuery] = React.useState("")
-  const [collapsed, setCollapsed] = React.useState(false)
-  const [rightCollapsed, setRightCollapsed] = React.useState(false)
+  const [rightCollapsed, setRightCollapsed] = React.useState(true)
   const [selectedFile, setSelectedFile] = React.useState<string | null>(null)
   const [workspaceRefresh, setWorkspaceRefresh] = React.useState(0)
-  const [workspaceTree, setWorkspaceTree] = React.useState<WorkspaceTreeNode[]>([])
+  const [workspaceTree, setWorkspaceTree] = React.useState<WorkspaceTreeNode[]>(
+    []
+  )
   const [loadingTree, setLoadingTree] = React.useState(false)
   const [attachedFiles, setAttachedFiles] = React.useState<string[]>([])
   const [editingId, setEditingId] = React.useState<string | null>(null)
@@ -143,7 +372,7 @@ export function Workspace({ models }: { models: GatewayModel[] }) {
     try {
       saved = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "[]")
     } catch {}
-    const list = saved.length ? saved : [newSession()]
+    const list = (saved.length ? saved : [newSession()]).map(withPinTime)
     setSessions(list)
     setActiveId(list[0].id)
     setSettings(loadSettings())
@@ -189,7 +418,9 @@ export function Workspace({ models }: { models: GatewayModel[] }) {
   )
 
   const update = React.useCallback((id: string, patch: Partial<Session>) => {
-    setSessions((prev) => prev.map((s) => (s.id === id ? { ...s, ...patch } : s)))
+    setSessions((prev) =>
+      prev.map((s) => (s.id === id ? { ...s, ...patch } : s))
+    )
   }, [])
 
   const handleMessages = React.useCallback(
@@ -256,8 +487,13 @@ export function Workspace({ models }: { models: GatewayModel[] }) {
         }
       }
     }
-    const safeTitle = active.title.replace(/[^\w\u4e00-\u9fa5-]+/g, "_") || "chat"
-    downloadBlob(`${safeTitle}.md`, lines.join("\n"), "text/markdown;charset=utf-8")
+    const safeTitle =
+      active.title.replace(/[^\w\u4e00-\u9fa5-]+/g, "_") || "chat"
+    downloadBlob(
+      `${safeTitle}.md`,
+      lines.join("\n"),
+      "text/markdown;charset=utf-8"
+    )
   }
 
   function clearAllSessions() {
@@ -267,11 +503,7 @@ export function Workspace({ models }: { models: GatewayModel[] }) {
   }
 
   const effectiveModels = React.useMemo(
-    () => getEffectiveModels(models, settings),
-    [models, settings]
-  )
-  const extraSystemPrompt = React.useMemo(
-    () => buildExtraSystemPrompt(settings),
+    () => getEffectiveModels(settings),
     [settings]
   )
 
@@ -279,214 +511,125 @@ export function Workspace({ models }: { models: GatewayModel[] }) {
 
   const filtered = sessions
     .filter((s) => s.title.toLowerCase().includes(query.trim().toLowerCase()))
-    .sort((a, b) => b.updatedAt - a.updatedAt)
+    .sort(compareSessions)
   const groups = GROUP_ORDER.map((label) => ({
     label,
     items: filtered.filter((s) => groupLabel(s) === label),
   })).filter((g) => g.items.length > 0)
 
   return (
-    <div className="flex min-h-0 flex-1">
-      {!collapsed && (
-        <aside className="bg-muted/30 hidden w-64 shrink-0 flex-col gap-2 border-r p-3 md:flex">
-          <div className="flex gap-2">
-            <Button variant="secondary" className="flex-1" onClick={createSession}>
-              <PlusIcon data-icon="inline-start" />
-              新建会话
-            </Button>
+    <SidebarProvider className="h-svh min-h-0">
+      <SessionSidebar
+        query={query}
+        onQueryChange={setQuery}
+        onCreate={createSession}
+        groups={groups}
+        activeId={activeId}
+        editingId={editingId}
+        busyId={busyId}
+        onSelect={setActiveId}
+        onRenameStart={setEditingId}
+        onRenameCancel={() => setEditingId(null)}
+        onRenameCommit={(id, title) => {
+          const next = title.trim()
+          if (next) update(id, { title: next, customTitle: true })
+          setEditingId(null)
+        }}
+        onTogglePin={(id, pinned) =>
+          update(
+            id,
+            pinned
+              ? { pinned: true, pinnedAt: Date.now() }
+              : { pinned: false, pinnedAt: undefined }
+          )
+        }
+        onDelete={deleteSession}
+        userName={settings.userName}
+        apiStatus={apiStatus}
+        onOpenSettings={(nextTab) => {
+          if (nextTab) setSettingsTab(nextTab)
+          setSettingsOpen(true)
+        }}
+      />
+      <SidebarInset className="min-h-0 flex-row overflow-hidden">
+        <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+          <SessionSidebarToggle />
+          {rightCollapsed && (
             <Button
               variant="ghost"
               size="icon"
-              aria-label="收起侧边栏"
-              onClick={() => setCollapsed(true)}
+              aria-label="展开工作区"
+              className="absolute top-2 right-2 z-10 hidden lg:inline-flex"
+              onClick={() => setRightCollapsed(false)}
             >
-              <PanelLeftCloseIcon />
+              <PanelRightOpenIcon />
             </Button>
-          </div>
-
-          <div className="relative">
-            <SearchIcon className="absolute top-2.5 left-2 size-4 opacity-50" />
-            <input
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="搜索会话"
-              className="bg-background w-full rounded-md border py-1.5 pr-2 pl-8 text-sm outline-none"
-            />
-          </div>
-
-          <nav className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto">
-            {groups.length === 0 && (
-              <p className="text-muted-foreground px-2 text-sm">没有匹配的会话</p>
-            )}
-            {groups.map((g) => (
-              <div key={g.label} className="flex flex-col gap-1">
-                <div className="text-muted-foreground px-2 text-xs">
-                  {g.label}
-                </div>
-                {g.items.map((s) => (
-                  <div
-                    key={s.id}
-                    className={cn(
-                      "group hover:bg-muted flex items-center gap-2 rounded-md px-2 py-1.5 text-sm",
-                      s.id === activeId && "bg-muted font-medium"
-                    )}
-                  >
-                    {editingId === s.id ? (
-                      <input
-                        autoFocus
-                        defaultValue={s.title}
-                        className="bg-background min-w-0 flex-1 rounded border px-1 outline-none"
-                        onBlur={(e) => {
-                          const v = e.target.value.trim()
-                          if (v) update(s.id, { title: v, customTitle: true })
-                          setEditingId(null)
-                        }}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter") e.currentTarget.blur()
-                          if (e.key === "Escape") setEditingId(null)
-                        }}
-                      />
-                    ) : (
-                      <button
-                        type="button"
-                        className="flex min-w-0 flex-1 items-center gap-2 text-left"
-                        onClick={() => setActiveId(s.id)}
-                        onDoubleClick={() => setEditingId(s.id)}
-                      >
-                        {busyId === s.id ? (
-                          <LoaderIcon className="size-4 shrink-0 animate-spin" />
-                        ) : s.pinned ? (
-                          <PinIcon className="size-4 shrink-0 opacity-60" />
-                        ) : (
-                          <MessageSquareIcon className="size-4 shrink-0 opacity-60" />
-                        )}
-                        <span className="truncate">{s.title}</span>
-                      </button>
-                    )}
-                    <div className="flex gap-1 opacity-0 group-hover:opacity-70">
-                      <button
-                        type="button"
-                        aria-label="置顶"
-                        onClick={() => update(s.id, { pinned: !s.pinned })}
-                      >
-                        <PinIcon className="size-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        aria-label="重命名"
-                        onClick={() => setEditingId(s.id)}
-                      >
-                        <PencilIcon className="size-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        aria-label="删除会话"
-                        onClick={() => deleteSession(s.id)}
-                      >
-                        <Trash2Icon className="size-3.5" />
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            ))}
-          </nav>
-
-          <NavUser
-            userName={settings.userName}
-            apiStatus={apiStatus}
-            onOpenSettings={(nextTab) => {
-              if (nextTab) setSettingsTab(nextTab)
-              setSettingsOpen(true)
-            }}
-          />
-        </aside>
-      )}
-      <main className="relative flex min-w-0 flex-1 flex-col">
-        {collapsed && (
-          <Button
-            variant="ghost"
-            size="icon"
-            aria-label="展开侧边栏"
-            className="absolute top-2 left-2 z-10"
-            onClick={() => setCollapsed(false)}
-          >
-            <PanelLeftOpenIcon />
-          </Button>
-        )}
-        {rightCollapsed && (
-          <Button
-            variant="ghost"
-            size="icon"
-            aria-label="展开工作区"
-            className="absolute top-2 right-2 z-10 hidden lg:inline-flex"
-            onClick={() => setRightCollapsed(false)}
-          >
-            <PanelRightOpenIcon />
-          </Button>
-        )}
-        {ready && active && (
-          <Chat
-            key={active.id}
-            id={active.id}
-            models={effectiveModels}
-            initialMessages={active.messages}
-            onMessagesChange={(m) => handleMessages(active.id, m)}
-            onBusyChange={(busy) =>
-              setBusyId((cur) => (busy ? active.id : cur === active.id ? null : cur))
-            }
-            onOpenFile={(path) => {
-              setSelectedFile(path)
-              setRightCollapsed(false)
-            }}
-            onWorkspaceChange={(writtenPath) => {
-              setWorkspaceRefresh((n) => n + 1)
-              if (writtenPath) {
-                setSelectedFile(writtenPath)
-                setRightCollapsed(false)
+          )}
+          {ready && active && (
+            <Chat
+              key={active.id}
+              id={active.id}
+              models={effectiveModels}
+              initialMessages={active.messages}
+              onMessagesChange={(m) => handleMessages(active.id, m)}
+              onBusyChange={(busy) =>
+                setBusyId((cur) =>
+                  busy ? active.id : cur === active.id ? null : cur
+                )
               }
+              onOpenFile={(path) => {
+                setSelectedFile(path)
+                setRightCollapsed(false)
+              }}
+              onWorkspaceChange={(writtenPath) => {
+                setWorkspaceRefresh((n) => n + 1)
+                if (writtenPath) {
+                  setSelectedFile(writtenPath)
+                  setRightCollapsed(false)
+                }
+              }}
+              workspaceFiles={workspaceFiles}
+              attachedFiles={attachedFiles}
+              onAttachedFilesChange={setAttachedFiles}
+              permissionMode={settings.permissionMode}
+              onPermissionModeChange={(permissionMode) =>
+                setSettings((prev) => ({
+                  ...prev,
+                  permissionMode,
+                }))
+              }
+              planMode={settings.planMode}
+              onPlanModeChange={(planMode) =>
+                setSettings((prev) => ({
+                  ...prev,
+                  planMode,
+                }))
+              }
+            />
+          )}
+        </div>
+        {!rightCollapsed && (
+          <WorkspacePanel
+            tree={workspaceTree}
+            loadingTree={loadingTree}
+            selectedPath={selectedFile}
+            refreshKey={workspaceRefresh}
+            onSelectPath={setSelectedFile}
+            onRefresh={() => setWorkspaceRefresh((n) => n + 1)}
+            onAttachFile={(filePath) => {
+              setAttachedFiles((prev) =>
+                prev.includes(filePath) ? prev : [...prev, filePath]
+              )
             }}
-            workspaceFiles={workspaceFiles}
-            attachedFiles={attachedFiles}
-            onAttachedFilesChange={setAttachedFiles}
-            temperature={settings.temperature}
-            extraSystemPrompt={extraSystemPrompt}
-            roleId={settings.roleId}
-            onRoleChange={(nextRoleId) =>
-              setSettings((prev) => ({ ...prev, roleId: nextRoleId }))
-            }
-            requireEditApproval={settings.requireEditApproval}
-            onRequireEditApprovalChange={(nextRequire) =>
-              setSettings((prev) => ({
-                ...prev,
-                requireEditApproval: nextRequire,
-              }))
-            }
+            onCollapse={() => setRightCollapsed(true)}
           />
         )}
-      </main>
-      {!rightCollapsed && (
-        <WorkspacePanel
-          tree={workspaceTree}
-          loadingTree={loadingTree}
-          selectedPath={selectedFile}
-          refreshKey={workspaceRefresh}
-          onSelectPath={setSelectedFile}
-          onRefresh={() => setWorkspaceRefresh((n) => n + 1)}
-          onAttachFile={(filePath) => {
-            setAttachedFiles((prev) =>
-              prev.includes(filePath) ? prev : [...prev, filePath]
-            )
-          }}
-          onCollapse={() => setRightCollapsed(true)}
-        />
-      )}
+      </SidebarInset>
       <SettingsDialog
         open={settingsOpen}
         tab={settingsTab}
         onOpenChange={setSettingsOpen}
         onTabChange={setSettingsTab}
-        baseModels={models}
         settings={settings}
         onSettingsChange={setSettings}
         apiStatus={apiStatus}
@@ -496,6 +639,6 @@ export function Workspace({ models }: { models: GatewayModel[] }) {
         onExportCurrentMarkdown={exportCurrentMarkdown}
         onClearAllSessions={clearAllSessions}
       />
-    </div>
+    </SidebarProvider>
   )
 }

@@ -1,16 +1,15 @@
 import { type InferUITools, type UIDataTypes, type UIMessage } from "ai"
 
+import { type PermissionMode } from "@/lib/permissions"
 import { askUser } from "./ask_user"
 import { githubRepo } from "./github_repo"
-import { getWebSearch } from "./web_search"
+import { webSearchApprovalTool, webSearchTool } from "./web_search"
 import {
   deleteFileTool,
-  editFileApprovalTool,
   editFileTool,
   listFiles,
   readFileTool,
   runCommandTool,
-  writeFileApprovalTool,
   writeFileTool,
 } from "./workspace"
 
@@ -33,20 +32,14 @@ const readOnlyTools = {
 }
 
 export function getTools(
-  modelId: string,
-  options?: { requireEditApproval?: boolean; planMode?: boolean }
+  _modelId: string,
+  planMode = false,
+  permissionMode: PermissionMode = "assist"
 ) {
-  const activeTools = options?.planMode
-    ? readOnlyTools
-    : options?.requireEditApproval
-      ? {
-          ...baseTools,
-          edit_file: editFileApprovalTool,
-          write_file: writeFileApprovalTool,
-        }
-      : baseTools
-  const webSearch = getWebSearch(modelId)
-  return webSearch ? { ...activeTools, web_search: webSearch } : activeTools
+  const activeTools = planMode ? readOnlyTools : baseTools
+  const webSearch =
+    permissionMode === "ask" ? webSearchApprovalTool : webSearchTool
+  return { ...activeTools, web_search: webSearch }
 }
 
 export interface ChatUsageMetadata {
@@ -66,8 +59,13 @@ export type ChatUIMessage = UIMessage<
   UIDataTypes,
   InferUITools<typeof baseTools> & {
     web_search: {
-      input: { query?: string }
-      output: unknown
+      input: { query: string }
+      output:
+        | { error: string }
+        | {
+            query: string
+            results: Array<{ title: string; url: string; content: string }>
+          }
     }
   }
 >
