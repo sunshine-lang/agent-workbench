@@ -12,6 +12,12 @@ import { MessageActions } from "@/components/message-actions"
 import { AskUserPart } from "@/components/parts/ask-user-part"
 import { GithubRepoPart } from "@/components/parts/github-repo-part"
 import { ReasoningPart } from "@/components/parts/reasoning-part"
+import {
+  ChangedFiles,
+  FileChangeRow,
+  fileChangeFromPart,
+  fileChangesFromParts,
+} from "@/components/parts/file-change-row"
 import { SourcesPart } from "@/components/parts/sources-part"
 import { TextPart } from "@/components/parts/text-part"
 import { WebSearchPart } from "@/components/parts/web-search-part"
@@ -85,7 +91,21 @@ export function ChatMessage({
     .flatMap((block) => (Array.isArray(block) ? [] : block.text))
     .join("\n\n")
 
-  function renderStepPart(part: StepPart, partIndex: number) {
+  const shownInPlace = new Set<string>()
+
+  function renderStepPart(part: StepPart, partIndex: number, alone: boolean) {
+    const change = alone ? fileChangeFromPart(part) : null
+    if (change && "toolCallId" in part) {
+      shownInPlace.add(part.toolCallId)
+      return (
+        <FileChangeRow
+          key={part.toolCallId}
+          file={change}
+          onOpenFile={onOpenFile}
+        />
+      )
+    }
+
     switch (part.type) {
       case "reasoning":
         return (
@@ -124,7 +144,6 @@ export function ChatMessage({
             key={part.toolCallId}
             part={part}
             isStreaming={isStreaming}
-            onOpenFile={onOpenFile}
           />
         )
       case "tool-write_file":
@@ -133,7 +152,6 @@ export function ChatMessage({
             key={part.toolCallId}
             part={part}
             isStreaming={isStreaming}
-            onOpenFile={onOpenFile}
           />
         )
       case "tool-delete_file":
@@ -191,7 +209,7 @@ export function ChatMessage({
                 totalReasoningMs={totalReasoningMs}
               >
                 {block.map((part, partIndex) =>
-                  renderStepPart(part, partIndex)
+                  renderStepPart(part, partIndex, false)
                 )}
               </ChainOfThought>
             )
@@ -199,10 +217,27 @@ export function ChatMessage({
 
           return (
             <Trace key={index}>
-              {block.map((part, partIndex) => renderStepPart(part, partIndex))}
+              {block.map((part, partIndex) =>
+                renderStepPart(part, partIndex, true)
+              )}
             </Trace>
           )
         })}
+        {!isStreaming && (
+          <ChangedFiles
+            files={fileChangesFromParts(message.parts).filter((file) => {
+              const latest = message.parts.findLast(
+                (part) => fileChangeFromPart(part)?.path === file.path
+              )
+              return !(
+                latest &&
+                "toolCallId" in latest &&
+                shownInPlace.has(latest.toolCallId)
+              )
+            })}
+            onOpenFile={onOpenFile}
+          />
+        )}
         {!isStreaming && <SourcesPart parts={message.parts} />}
         {!isStreaming && text && (
           <MessageActions text={text} onRetry={onRetry} />
@@ -220,14 +255,6 @@ function isStepFailed(part: StepPart): boolean {
     typeof part.output === "object" &&
     part.output !== null &&
     "error" in part.output
-  ) {
-    return true
-  }
-  if (
-    typeof part.output === "object" &&
-    part.output !== null &&
-    "approved" in part.output &&
-    part.output.approved === false
   ) {
     return true
   }

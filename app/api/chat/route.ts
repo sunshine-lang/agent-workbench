@@ -8,8 +8,17 @@ import {
 } from "ai"
 
 import { formatChatErrorMessage } from "@/lib/chat-errors"
+import {
+  estimateTokens,
+  fitMessagesToBudget,
+} from "@/lib/context-budget"
 import { siliconflow } from "@/lib/siliconflow"
-import { isModelAllowed, isThinkingMode } from "@/lib/models"
+import {
+  getContextWindow,
+  isModelAllowed,
+  normalizeContextBudget,
+  normalizeThinkingMode,
+} from "@/lib/models"
 import {
   normalizePermissionMode,
   permissionSystemNote,
@@ -22,10 +31,8 @@ export const maxDuration = 120
 
 const MAX_OUTPUT_TOKENS = 16384
 
-// This endpoint is public and spends your AI Gateway credits on every request.
-// Before exposing it to real traffic, add a rate limit (e.g. Vercel Firewall /
-// WAF or @upstash/ratelimit), authentication, and an AI Gateway spend limit.
-// See the README "Security" section.
+// This endpoint is public and spends SiliconFlow (and Tavily, when search runs)
+// credits on every request. See the README before exposing it beyond this machine.
 export async function POST(req: Request) {
   let body: unknown
   try {
@@ -111,10 +118,21 @@ export async function POST(req: Request) {
     contextSection = `\n\nThe user attached the following files for context:\n\n${snippets.join("\n\n")}`
   }
 
-  const rawThinkingMode = (body as { thinkingMode?: unknown })?.thinkingMode
-  const thinkingMode = isThinkingMode(rawThinkingMode)
-    ? rawThinkingMode
-    : "auto"
+  const thinkingMode = normalizeThinkingMode(
+    (body as { thinkingMode?: unknown })?.thinkingMode
+  )
+  const contextBudget = normalizeContextBudget(
+    (body as { contextBudget?: unknown })?.contextBudget
+  )
+  const sendLimit = Math.min(contextBudget, getContextWindow(modelId))
+  const fitted = fitMessagesToBudget(
+    messages,
+    sendLimit,
+    estimateTokens(contextSection)
+  )
+  const summarySection = fitted.summary
+    ? `\n\nEarlier turns were compressed to fit the context budget. Recent messages are verbatim.\n\n${fitted.summary}`
+    : ""
 
   const result = streamText({
     model: siliconflow.chat(modelId, thinkingMode),
@@ -122,8 +140,9 @@ export async function POST(req: Request) {
       "You are an AI workbench assistant. You have access to a local workspace/ folder via list_files, read_file, edit_file, write_file, delete_file, and run_command, and to web_search for public web search. Pass paths relative to workspace/ (e.g. \"todo.html\", not \"workspace/todo.html\"). When modifying an existing file, ALWAYS prefer edit_file (search-and-replace) over write_file so edits are fast and never truncated; use write_file only when creating new files or replacing small files completely. Prefer web_search over shell commands when you need information from the internet. Always reply in the user's language." +
       permissionSystemNote(permissionMode) +
       (planMode ? PLAN_MODE_NOTE : "") +
-      contextSection,
-    messages: await convertToModelMessages(messages),
+      contextSection +
+      summarySection,
+    messages: await convertToModelMessages(fitted.messages),
     tools,
     stopWhen: isStepCount(8),
     maxOutputTokens: MAX_OUTPUT_TOKENS,

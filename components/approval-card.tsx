@@ -23,6 +23,14 @@ import {
   type WriteFileToolPart,
 } from "@/tools"
 import { Button } from "@/components/ui/button"
+import {
+  Item,
+  ItemActions,
+  ItemContent,
+  ItemDescription,
+  ItemMedia,
+  ItemTitle,
+} from "@/components/ui/item"
 
 export type PendingApprovalPart =
   | DeleteFileToolPart
@@ -225,115 +233,84 @@ export function ApprovalCard({
         ? "允许搜索"
         : "允许写入"
 
+  let detail = ""
+  let hint = "确认后才会改工作区里的文件"
+  let reason: string | undefined
+  if (part.type === "tool-run_command" && part.input?.command) {
+    detail = part.input.command
+    hint =
+      commandApprovalReason(part.input.command, "ask") ??
+      "将在 workspace/ 目录下运行（超时 15 秒）"
+    reason = part.input.reason
+  } else if (part.type === "tool-web_search" && part.input?.query) {
+    detail = part.input.query
+    hint = "当前是请求批准，使用互联网前需要确认"
+  } else if (part.type === "tool-delete_file" && part.input?.path) {
+    detail = `workspace/${part.input.path}`
+    hint = "删除后无法自动恢复"
+    reason = part.input.reason
+  } else if (part.type === "tool-write_file" && part.input?.path && part.input.content) {
+    detail = `workspace/${part.input.path}（${part.input.content.split("\n").length} 行）`
+  } else if (part.type === "tool-edit_file" && part.input?.path && part.input.edits) {
+    detail = `workspace/${part.input.path}（${part.input.edits.length} 处局部替换）`
+  }
+
   return (
     <div className="sticky bottom-2 isolate z-50 mx-auto w-full max-w-2xl px-6 pt-2">
-      <div className="bg-popover text-popover-foreground ring-foreground/10 w-full rounded-3xl p-4 text-sm shadow-lg ring-1">
-        {!ready ? (
-          <div className="shimmer text-muted-foreground flex items-center gap-2 py-2">
-            <ShieldAlertIcon className="size-4" />
-            正在准备操作确认…
-          </div>
-        ) : (
-          <div className="flex flex-col gap-3">
-            <div className="flex items-start gap-2.5">
-              <div
-                className={
-                  isDelete
-                    ? "bg-destructive/10 text-destructive mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-full"
-                    : "bg-primary/10 text-primary mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-full"
-                }
-              >
-                {isDelete ? (
-                  <Trash2Icon className="size-4" />
-                ) : isCommand ? (
-                  <TerminalIcon className="size-4" />
-                ) : isSearch ? (
-                  <SearchIcon className="size-4" />
-                ) : isWrite ? (
-                  <FilePlus2Icon className="size-4" />
-                ) : (
-                  <FileDiffIcon className="size-4" />
-                )}
-              </div>
-              <div className="min-w-0 flex-1">
-                <div className="font-medium">{title}</div>
-                {"reason" in part.input && part.input.reason && (
-                  <p className="text-muted-foreground mt-0.5 text-xs">
-                    {part.input.reason}
-                  </p>
-                )}
-              </div>
-            </div>
-
-            <div className="bg-muted max-h-36 overflow-auto rounded-xl px-3 py-2 font-mono text-xs break-all">
-              {isCommand ? (
-                <div>
-                  <span className="text-muted-foreground select-none">
-                    workspace${" "}
-                  </span>
-                  <span>{part.input.command}</span>
-                </div>
-              ) : isSearch ? (
-                <span>{part.input.query}</span>
-              ) : isDelete ? (
-                <span>workspace/{part.input.path}</span>
-              ) : isWrite ? (
-                <span>
-                  workspace/{part.input.path}（
-                  {part.input.content.split("\n").length} 行）
-                </span>
+      <Item variant="outline" size="sm">
+        <ItemMedia variant="icon">
+          {!ready ? (
+            <ShieldAlertIcon />
+          ) : isDelete ? (
+            <Trash2Icon />
+          ) : isCommand ? (
+            <TerminalIcon />
+          ) : isSearch ? (
+            <SearchIcon />
+          ) : isWrite ? (
+            <FilePlus2Icon />
+          ) : (
+            <FileDiffIcon />
+          )}
+        </ItemMedia>
+        <ItemContent>
+          <ItemTitle>{ready ? title : "正在准备操作确认…"}</ItemTitle>
+          {ready && (
+            <ItemDescription>
+              <span className="font-mono break-all">{detail}</span>
+              {reason ? `。${reason}` : ""}
+              {`。${hint}`}
+            </ItemDescription>
+          )}
+        </ItemContent>
+        {ready && (
+          <ItemActions>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={running}
+              onClick={handleReject}
+            >
+              拒绝
+            </Button>
+            <Button
+              type="button"
+              variant={isDelete ? "destructive" : "default"}
+              size="sm"
+              disabled={running}
+              onClick={handleApprove}
+            >
+              {running ? (
+                <LoaderCircleIcon className="animate-spin" />
               ) : (
-                <span>
-                  workspace/{part.input.path}（{part.input.edits.length}{" "}
-                  处局部替换）
-                </span>
+                <CheckIcon />
               )}
-            </div>
-
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-muted-foreground text-xs">
-                {isDelete
-                  ? "删除后无法自动恢复"
-                  : isSearch
-                    ? "当前是请求批准，使用互联网前需要确认"
-                    : isCommand
-                      ? (commandApprovalReason(part.input.command, "ask") ??
-                        "将在 workspace/ 目录下运行（超时 15 秒）")
-                      : "确认后才会改工作区里的文件"}
-              </span>
-              <div className="flex items-center gap-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  disabled={running}
-                  onClick={handleReject}
-                >
-                  <XIcon data-icon="inline-start" />
-                  拒绝
-                </Button>
-                <Button
-                  type="button"
-                  variant={isDelete ? "destructive" : "default"}
-                  size="sm"
-                  disabled={running}
-                  onClick={handleApprove}
-                >
-                  {running ? (
-                    <LoaderCircleIcon
-                      data-icon="inline-start"
-                      className="animate-spin"
-                    />
-                  ) : (
-                    <CheckIcon data-icon="inline-start" />
-                  )}
-                  {running ? "执行中…" : approveLabel}
-                </Button>
-              </div>
-            </div>
-          </div>
+              {running ? "执行中…" : approveLabel}
+            </Button>
+          </ItemActions>
         )}
-      </div>
+      </Item>
     </div>
   )
 }

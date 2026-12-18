@@ -21,16 +21,13 @@ export function SourcesPart({ parts }: { parts: ChatMessagePart[] }) {
 
   return (
     <Trace>
-      <TraceCollapsible>
+      <TraceCollapsible defaultOpen>
         <TraceCollapsibleTrigger>
           <TraceLine>
             <TraceIcon>
               <GlobeIcon />
             </TraceIcon>
-            <TraceTitle>
-              Used {sources.length}{" "}
-              {sources.length === 1 ? "source" : "sources"}
-            </TraceTitle>
+            <TraceTitle>用了 {sources.length} 个来源</TraceTitle>
           </TraceLine>
         </TraceCollapsibleTrigger>
         <TraceCollapsibleContent>

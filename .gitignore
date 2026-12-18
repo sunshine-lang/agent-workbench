@@ -41,3 +41,7 @@ pnpm-debug.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# Agent sandbox. Only the seed README belongs to the template.
+/workspace/**
+!/workspace/README.md

@@ -1,103 +1,61 @@
-# chatbot-template
+# Agent Workbench
 
-A minimal chatbot template built with Next.js, the [AI SDK](https://ai-sdk.dev), [shadcn/ui](https://ui.shadcn.com), [shadcn/react](https://ui.shadcn.com/docs/react/message-scroller), [shadcn/typeset](https://ui.shadcn.com/docs/typeset) and the [Vercel AI Gateway](https://vercel.com/docs/ai-gateway).
+本地 Agent 工作台模板。一次只有一个 `workspace/`，每段对话保留自己的记录，文件是它们共享的上下文。
 
-<p>
-  <a href="https://github.com/shadcn-ui/chatbot-template/stargazers"><img src="https://shieldcn.dev/github/stars/shadcn-ui/chatbot-template.svg?variant=secondary&size=xs" alt="GitHub stars" /></a>
-  <a href="https://github.com/shadcn-ui/chatbot-template/forks"><img src="https://shieldcn.dev/github/forks/shadcn-ui/chatbot-template.svg?variant=secondary&size=xs" alt="GitHub forks" /></a>
-  <a href="https://github.com/shadcn-ui/chatbot-template/blob/main/LICENSE"><img src="https://shieldcn.dev/github/license/shadcn-ui/chatbot-template.svg?variant=secondary&size=xs" alt="License" /></a>
-</p>
+基于 [shadcn-ui/chatbot-template](https://github.com/shadcn-ui/chatbot-template)，许可证 MIT。
 
-## Features
+## 已经定了什么
 
-- Streaming chat with markdown rendering and shadcn/typeset
-- Tool calling example
-- Web search via each provider's built-in search tool
-- Human-in-the-loop questionnaire. The model can ask clarifying questions, answered with the shadcn questionnaire component
+- 项目就是 `workspace/`。`list_files`、`read_file`、`edit_file`、`write_file`、`delete_file` 出不了这个目录。
+- 对话存在浏览器的 localStorage 里。换一段对话，模型只看到那段自己的消息。
+- 系统提示词是固定的一段，不会自动读取 `AGENTS.md` 或项目指令。
+- 用户附上的工作区文件和上传的文本，只在当轮写进提示词。各最多 5 个，每个截到 64KB。
+- 更早的轮次按上下文预算压成摘要，最近几轮保留原文。
+- 越界和危险命令由代码拦住。整台工作台共用一套权限：请求批准、帮我批准、完全访问。计划模式只保留读取、网页搜索和向用户提问。
 
-## Deploy
+还没有多个项目、项目级指令、跨对话记忆，也没有并行 agent。
 
-[![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Fshadcn-ui%2Fchatbot-template&project-name=chatbot-template&repository-name=chatbot-template)
-
-That's it — no configuration needed. Vercel deployments authenticate to the AI Gateway automatically via OIDC, and usage runs on your team's [AI Gateway credits](https://vercel.com/docs/ai-gateway/pricing).
-
-## Local development
+## 本地运行
 
 ```bash
 pnpm install
-```
-
-Then give the app a gateway credential, either by pulling an OIDC token from your linked Vercel project:
-
-```bash
-vercel link
-vercel env pull
-```
-
-or by creating an API key in the Vercel dashboard (**AI Gateway → API Keys**) and adding it to `.env.local`:
-
-```bash
 cp .env.example .env.local
-# then set AI_GATEWAY_API_KEY=...
-```
-
-Start the dev server:
-
-```bash
 pnpm dev
 ```
 
-## Configuration
+在 `.env.local` 里填上密钥，然后在设置里添加一个 SiliconFlow 模型 id（例如 `Qwen/Qwen3-8B`）。服务端只检查 id 的形状，模型列表不写死在代码里。
 
-| Env var              | Required       | Description                                                  |
-| -------------------- | -------------- | ------------------------------------------------------------ |
-| `AI_GATEWAY_API_KEY` | Local dev only | AI Gateway API key. Not needed on Vercel deployments (OIDC). |
+| 变量 | 作用 |
+| --- | --- |
+| `SILICONFLOW_API_KEY` | 对话和模型列表。不填则发不了消息。 |
+| `TAVILY_API_KEY` | `web_search`。不填则搜索工具会失败，其余功能仍可用。 |
 
-The model list lives in [lib/models.ts](lib/models.ts) — the first entry is the default model.
+`.env.local` 已被忽略，不要提交。
 
-## Security
+## 下次改哪里
 
-The `/api/chat` route is **public and unauthenticated** — every request spends your AI Gateway credits. That's fine for a personal demo, but before putting it in front of real traffic you should:
+| 要做的事 | 位置 |
+| --- | --- |
+| 加一个工具 | `tools/<name>.ts`，再注册到 `tools/index.ts` |
+| 工具在对话里怎么显示 | `components/parts/`，以及 `components/chat-message.tsx` 里的 `tool-<name>` 分支 |
+| 系统提示、附件、历史裁剪 | `app/api/chat/route.ts`、`lib/context-budget.ts` |
+| 权限和计划模式 | `lib/permissions.ts`、`lib/command-policy.ts` |
+| 工作区读写边界 | `lib/workspace-fs.ts` |
+| 跑命令 | `lib/workspace-command.ts`、`app/api/workspace/exec/route.ts` |
+| 模型与思考档位 | `lib/models.ts`、`lib/siliconflow.ts` |
 
-- **Rate limit it.** Add [Vercel Firewall / WAF](https://vercel.com/docs/security/vercel-waf) rules or [`@upstash/ratelimit`](https://github.com/upstash/ratelimit-js) so a single client can't drain your credits (denial-of-wallet).
-- **Cap spend.** Set an [AI Gateway spend limit](https://vercel.com/docs/ai-gateway/observability-and-spend/budgets) as a backstop.
-- **Add auth** if the chatbot isn't meant to be public.
+加工具时，文件名就是模型看到的名字。`execute` 放在服务端跑；需要用户在界面里回答的工具（像 `ask_user`）不要写 `execute`。消息类型从工具定义推断，改了字段名，对应的展示组件会在类型检查里报错。
 
-The route already validates the request body, restricts models to [lib/models.ts](lib/models.ts), caps output tokens and step count, and aborts generation on client disconnect — but those bound a single request, not overall volume.
+计划模式走 `tools/index.ts` 里的 `readOnlyTools`。新的写操作要加进 `baseTools`，不要加进只读那一组。
 
-## How it works
+## 沙箱里的文件
 
-- [app/api/chat/route.ts](app/api/chat/route.ts) streams responses with `streamText`
-- [components/chat.tsx](components/chat.tsx) renders the conversation with `useChat` and shadcn chat primitives.
-- [tools/](tools) defines the tools — one file per tool (the filename is the model-facing tool name), composed in [tools/index.ts](tools/index.ts): a server-executed GitHub repo lookup, the interactive `ask_user` questionnaire, and provider-native web search.
+`workspace/` 是测试和日常产出的地方。除了 `README.md`，这个目录被 git 忽略。克隆下来之后，Agent 新建的文件只留在本机。
 
-## Tool parts
+## 对外暴露之前
 
-Assistant messages are a list of typed parts. [components/chat-message.tsx](components/chat-message.tsx) switches on `part.type` and delegates each one to a component in [components/parts/](components/parts):
-
-| Part type          | Component                                                          | Renders                                                                                                                                       |
-| ------------------ | ------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| `text`             | [text-part.tsx](components/parts/text-part.tsx)                   | Markdown via react-markdown and shadcn/typeset.                                                                                                |
-| `tool-github_repo` | [github-repo-part.tsx](components/parts/github-repo-part.tsx)     | A spinner while the lookup runs, then a linked stat line (stars, forks, language).                                                             |
-| `tool-web_search`  | [web-search-part.tsx](components/parts/web-search-part.tsx)       | A "Searching the web…" status while the search runs, then a persistent "Searched the web" line per search.                                     |
-| `tool-ask_user`    | [ask-user-part.tsx](components/parts/ask-user-part.tsx)           | The answered questions inline. Pending questions render in [question-card.tsx](components/question-card.tsx), pinned to the scroller bottom.   |
-| `source-url`       | [sources-part.tsx](components/parts/sources-part.tsx)             | Web search citations, deduped into a "Searched N websites" drawer once the message finishes streaming.                                         |
-
-Tool parts move through states as the stream progresses — `input-streaming` → `input-available` → `output-available` (or `output-error`) — and each component switches on `part.state` to show progress, results, and failures.
-
-### Adding your own tool
-
-1. Create `tools/<name>.ts` (the filename is the model-facing tool name) exporting a `tool()` with a `description`, an `inputSchema`, and an `execute` function (omit `execute` for tools the user answers in the UI, like `ask_user`), then register it in [tools/index.ts](tools/index.ts).
-2. Add a part component in [components/parts/](components/parts) and a `case "tool-<name>"` in [chat-message.tsx](components/chat-message.tsx).
-
-Message types are inferred from the tool definitions via `InferUITools`, so `part.input` and `part.output` are fully typed in your part component — renaming a tool field is a build error, not a silent `undefined`.
-
-## Adding components
-
-```bash
-npx shadcn@latest add button
-```
+`/api/chat` 没有登录。每一次请求都会计入 SiliconFlow 的用量，搜索再计入 Tavily。本机自用可以直接跑。放到公网之前要加上鉴权和额度限制。单次请求已经限制了模型 id、输出长度和工具步数，并会在浏览器断开时中止生成。
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT，见 [LICENSE](LICENSE)。版权归属 shadcn。

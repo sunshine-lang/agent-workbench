@@ -22,12 +22,17 @@ function DropdownMenuContent({
   alignOffset = 0,
   side = "bottom",
   sideOffset = 4,
+  collisionAvoidance,
   className,
   ...props
 }: MenuPrimitive.Popup.Props &
   Pick<
     MenuPrimitive.Positioner.Props,
-    "align" | "alignOffset" | "side" | "sideOffset"
+    | "align"
+    | "alignOffset"
+    | "side"
+    | "sideOffset"
+    | "collisionAvoidance"
   >) {
   return (
     <MenuPrimitive.Portal>
@@ -37,6 +42,7 @@ function DropdownMenuContent({
         alignOffset={alignOffset}
         side={side}
         sideOffset={sideOffset}
+        collisionAvoidance={collisionAvoidance}
       >
         <MenuPrimitive.Popup
           data-slot="dropdown-menu-content"
@@ -117,8 +123,8 @@ function DropdownMenuSubTrigger({
       )}
       {...props}
     >
-      {children}
-      <ChevronRightIcon className="ml-auto" />
+      <span className="flex min-w-0 flex-1 items-center gap-2">{children}</span>
+      <ChevronRightIcon className="shrink-0" />
     </MenuPrimitive.SubmenuTrigger>
   )
 }
@@ -128,6 +134,7 @@ function DropdownMenuSubContent({
   alignOffset = -3,
   side = "right",
   sideOffset = 0,
+  collisionAvoidance,
   className,
   ...props
 }: React.ComponentProps<typeof DropdownMenuContent>) {
@@ -139,6 +146,7 @@ function DropdownMenuSubContent({
       alignOffset={alignOffset}
       side={side}
       sideOffset={sideOffset}
+      collisionAvoidance={collisionAvoidance}
       {...props}
     />
   )

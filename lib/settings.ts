@@ -41,12 +41,16 @@ export function loadSettings(): WorkbenchSettings {
           ? parsed.userName
           : DEFAULT_SETTINGS.userName,
       customModels: Array.isArray(parsed.customModels)
-        ? parsed.customModels.filter(
-            (m): m is GatewayModel =>
-              typeof m?.id === "string" &&
-              m.id.trim().length > 0 &&
-              typeof m?.name === "string"
-          )
+        ? parsed.customModels.flatMap((model) => {
+            if (
+              typeof model?.id !== "string" ||
+              model.id.trim().length === 0 ||
+              typeof model?.name !== "string"
+            ) {
+              return []
+            }
+            return [{ id: model.id, name: model.name }]
+          })
         : [],
       permissionMode: normalizePermissionMode(savedMode),
       planMode: parsed.planMode === true || parsed.permissionMode === "plan",

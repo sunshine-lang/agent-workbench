@@ -32,6 +32,15 @@ import { SettingsDialog } from "@/components/settings-dialog"
 import { WorkspacePanel } from "@/components/workspace-panel"
 import { Button } from "@/components/ui/button"
 import {
+  ResizableHandle,
+  ResizablePanel,
+  ResizablePanelGroup,
+} from "@/components/ui/resizable"
+import type {
+  Layout,
+  PanelImperativeHandle,
+} from "react-resizable-panels"
+import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
@@ -68,7 +77,15 @@ interface Session {
 }
 
 const STORAGE_KEY = "chat-sessions-v1"
+const WORKSPACE_WIDTH_KEY = "workbench-workspace-width"
+const WORKSPACE_DEFAULT_WIDTH = "32%"
 const DAY = 24 * 60 * 60 * 1000
+
+function readWorkspaceWidth() {
+  if (typeof window === "undefined") return WORKSPACE_DEFAULT_WIDTH
+  const saved = window.localStorage.getItem(WORKSPACE_WIDTH_KEY)
+  return saved && /^\d+(\.\d+)?%$/.test(saved) ? saved : WORKSPACE_DEFAULT_WIDTH
+}
 
 function newSession(): Session {
   return {
@@ -320,6 +337,45 @@ export function Workspace() {
   const [ready, setReady] = React.useState(false)
   const [query, setQuery] = React.useState("")
   const [rightCollapsed, setRightCollapsed] = React.useState(true)
+  const workspacePanelRef = React.useRef<PanelImperativeHandle | null>(null)
+
+  const openWorkspace = React.useCallback(() => {
+    setRightCollapsed(false)
+    workspacePanelRef.current?.resize(readWorkspaceWidth())
+  }, [])
+
+  const closeWorkspace = React.useCallback(() => {
+    workspacePanelRef.current?.collapse()
+    setRightCollapsed(true)
+  }, [])
+
+  const onWorkspaceLayoutChange = React.useCallback((layout: Layout) => {
+    const size = layout["workbench-workspace"]
+    if (typeof size !== "number") return
+    const collapsed = size < 1
+    setRightCollapsed((prev) => (prev === collapsed ? prev : collapsed))
+  }, [])
+
+  const onWorkspaceLayoutChanged = React.useCallback(
+    (layout: Layout, meta: { isUserInteraction: boolean; requestedLayout?: Layout }) => {
+      if (!meta.isUserInteraction) return
+      const size =
+        meta.requestedLayout?.["workbench-workspace"] ??
+        layout["workbench-workspace"]
+      if (typeof size !== "number" || size < 1) return
+      window.localStorage.setItem(WORKSPACE_WIDTH_KEY, `${size.toFixed(1)}%`)
+    },
+    []
+  )
+
+  React.useEffect(() => {
+    const media = window.matchMedia("(min-width: 1024px)")
+    const onChange = () => {
+      if (!media.matches) closeWorkspace()
+    }
+    media.addEventListener("change", onChange)
+    return () => media.removeEventListener("change", onChange)
+  }, [closeWorkspace])
   const [selectedFile, setSelectedFile] = React.useState<string | null>(null)
   const [workspaceRefresh, setWorkspaceRefresh] = React.useState(0)
   const [workspaceTree, setWorkspaceTree] = React.useState<WorkspaceTreeNode[]>(
@@ -551,79 +607,101 @@ export function Workspace() {
           setSettingsOpen(true)
         }}
       />
-      <SidebarInset className="min-h-0 flex-row overflow-hidden">
-        <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
-          <SessionSidebarToggle />
-          {rightCollapsed && (
-            <Button
-              variant="ghost"
-              size="icon"
-              aria-label="展开工作区"
-              className="absolute top-2 right-2 z-10 hidden lg:inline-flex"
-              onClick={() => setRightCollapsed(false)}
-            >
-              <PanelRightOpenIcon />
-            </Button>
-          )}
-          {ready && active && (
-            <Chat
-              key={active.id}
-              id={active.id}
-              models={effectiveModels}
-              initialMessages={active.messages}
-              onMessagesChange={(m) => handleMessages(active.id, m)}
-              onBusyChange={(busy) =>
-                setBusyId((cur) =>
-                  busy ? active.id : cur === active.id ? null : cur
-                )
-              }
-              onOpenFile={(path) => {
-                setSelectedFile(path)
-                setRightCollapsed(false)
-              }}
-              onWorkspaceChange={(writtenPath) => {
-                setWorkspaceRefresh((n) => n + 1)
-                if (writtenPath) {
-                  setSelectedFile(writtenPath)
-                  setRightCollapsed(false)
-                }
-              }}
-              workspaceFiles={workspaceFiles}
-              attachedFiles={attachedFiles}
-              onAttachedFilesChange={setAttachedFiles}
-              permissionMode={settings.permissionMode}
-              onPermissionModeChange={(permissionMode) =>
-                setSettings((prev) => ({
-                  ...prev,
-                  permissionMode,
-                }))
-              }
-              planMode={settings.planMode}
-              onPlanModeChange={(planMode) =>
-                setSettings((prev) => ({
-                  ...prev,
-                  planMode,
-                }))
-              }
-            />
-          )}
-        </div>
-        {!rightCollapsed && (
-          <WorkspacePanel
-            tree={workspaceTree}
-            loadingTree={loadingTree}
-            selectedPath={selectedFile}
-            refreshKey={workspaceRefresh}
-            onSelectPath={setSelectedFile}
-            onRefresh={() => setWorkspaceRefresh((n) => n + 1)}
-            onAttachFile={(filePath) => {
-              setAttachedFiles((prev) =>
-                prev.includes(filePath) ? prev : [...prev, filePath]
-              )
-            }}
-            onCollapse={() => setRightCollapsed(true)}
+      <SidebarInset className="min-h-0 overflow-hidden">
+        <ResizablePanelGroup
+          id="workbench-split"
+          orientation="horizontal"
+          className="min-h-0 min-w-0 flex-1"
+          onLayoutChange={onWorkspaceLayoutChange}
+          onLayoutChanged={onWorkspaceLayoutChanged}
+        >
+          <ResizablePanel id="workbench-chat" minSize="40%" className="min-w-0">
+            <div className="relative flex h-full min-h-0 min-w-0 flex-col">
+              <SessionSidebarToggle />
+              {rightCollapsed && (
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  aria-label="展开工作区"
+                  className="absolute top-2 right-2 z-10 hidden lg:inline-flex"
+                  onClick={openWorkspace}
+                >
+                  <PanelRightOpenIcon />
+                </Button>
+              )}
+              {ready && active && (
+                <Chat
+                  key={active.id}
+                  id={active.id}
+                  models={effectiveModels}
+                  initialMessages={active.messages}
+                  onMessagesChange={(m) => handleMessages(active.id, m)}
+                  onBusyChange={(busy) =>
+                    setBusyId((cur) =>
+                      busy ? active.id : cur === active.id ? null : cur
+                    )
+                  }
+                  onOpenFile={(path) => {
+                    setSelectedFile(path)
+                    openWorkspace()
+                  }}
+                  onWorkspaceChange={() => {
+                    setWorkspaceRefresh((n) => n + 1)
+                  }}
+                  workspaceFiles={workspaceFiles}
+                  attachedFiles={attachedFiles}
+                  onAttachedFilesChange={setAttachedFiles}
+                  permissionMode={settings.permissionMode}
+                  onPermissionModeChange={(permissionMode) =>
+                    setSettings((prev) => ({
+                      ...prev,
+                      permissionMode,
+                    }))
+                  }
+                  planMode={settings.planMode}
+                  onPlanModeChange={(planMode) =>
+                    setSettings((prev) => ({
+                      ...prev,
+                      planMode,
+                    }))
+                  }
+                />
+              )}
+            </div>
+          </ResizablePanel>
+          <ResizableHandle
+            className="max-lg:hidden"
+            aria-label="调整工作区宽度"
           />
-        )}
+          <ResizablePanel
+            id="workbench-workspace"
+            panelRef={workspacePanelRef}
+            collapsible
+            collapsedSize="0%"
+            collapsedThreshold={280}
+            defaultSize="0%"
+            minSize={300}
+            maxSize="50%"
+            groupResizeBehavior="preserve-pixel-size"
+            className="min-w-0"
+            inert={rightCollapsed}
+          >
+            <WorkspacePanel
+              tree={workspaceTree}
+              loadingTree={loadingTree}
+              selectedPath={selectedFile}
+              refreshKey={workspaceRefresh}
+              onSelectPath={setSelectedFile}
+              onRefresh={() => setWorkspaceRefresh((n) => n + 1)}
+              onAttachFile={(filePath) => {
+                setAttachedFiles((prev) =>
+                  prev.includes(filePath) ? prev : [...prev, filePath]
+                )
+              }}
+              onCollapse={closeWorkspace}
+            />
+          </ResizablePanel>
+        </ResizablePanelGroup>
       </SidebarInset>
       <SettingsDialog
         open={settingsOpen}

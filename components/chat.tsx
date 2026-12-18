@@ -7,8 +7,11 @@ import { lastAssistantMessageIsCompleteWithToolCalls } from "ai"
 import { commandApprovalReason } from "@/lib/command-policy"
 import {
   getContextWindow,
+  loadContextBudget,
   loadThinkingMode,
+  saveContextBudget,
   saveThinkingMode,
+  type ContextBudget,
   type GatewayModel,
   type ThinkingMode,
 } from "@/lib/models"
@@ -87,7 +90,8 @@ export function Chat({
   onPlanModeChange?: (plan: boolean) => void
 }) {
   const [model, setModel] = React.useState(models[0]?.id ?? "")
-  const [thinkingMode, setThinkingMode] = React.useState<ThinkingMode>("auto")
+  const [thinkingMode, setThinkingMode] = React.useState<ThinkingMode>("medium")
+  const [contextBudget, setContextBudget] = React.useState<ContextBudget>(300_000)
   const [autoCommand, setAutoCommand] = React.useState<string | null>(null)
   const autoRunIds = React.useRef(new Set<string>())
   const [composerSeed, setComposerSeed] = React.useState<{
@@ -165,11 +169,17 @@ export function Chat({
 
   React.useEffect(() => {
     setThinkingMode(loadThinkingMode(resolvedModel))
+    setContextBudget(loadContextBudget(resolvedModel))
   }, [resolvedModel])
 
   function handleThinkingModeChange(mode: ThinkingMode) {
     setThinkingMode(mode)
     saveThinkingMode(resolvedModel, mode)
+  }
+
+  function handleContextBudgetChange(budget: ContextBudget) {
+    setContextBudget(budget)
+    saveContextBudget(resolvedModel, budget)
   }
 
   const latestUsage = React.useMemo(() => {
@@ -180,13 +190,14 @@ export function Chat({
     return undefined
   }, [messages])
 
-  const contextLimit = getContextWindow(resolvedModel, models)
+  const modelLimit = getContextWindow(resolvedModel, models)
 
   const requestBody = {
     model: resolvedModel,
     permissionMode,
     ...(planMode ? { planMode: true } : {}),
-    ...(thinkingMode !== "auto" ? { thinkingMode } : {}),
+    thinkingMode,
+    contextBudget,
   }
 
   const isBusy = status === "submitted" || status === "streaming"
@@ -415,6 +426,8 @@ export function Chat({
           onModelChange={setModel}
           thinkingMode={thinkingMode}
           onThinkingModeChange={handleThinkingModeChange}
+          contextBudget={contextBudget}
+          onContextBudgetChange={handleContextBudgetChange}
           permissionMode={permissionMode}
           onPermissionModeChange={onPermissionModeChange}
           planMode={planMode}
@@ -424,7 +437,8 @@ export function Chat({
           attachedFiles={attachedFiles}
           onAttachedFilesChange={onAttachedFilesChange}
           contextUsage={latestUsage}
-          contextLimit={contextLimit}
+          contextLimit={contextBudget}
+          contextModelLimit={modelLimit}
           seed={composerSeed}
           onSubmit={(text, files, localAttachments) => {
             if (!resolvedModel) return

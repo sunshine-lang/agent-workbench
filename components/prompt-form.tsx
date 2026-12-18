@@ -17,7 +17,11 @@ import {
   XIcon,
 } from "lucide-react"
 
-import { type GatewayModel, type ThinkingMode } from "@/lib/models"
+import {
+  type ContextBudget,
+  type GatewayModel,
+  type ThinkingMode,
+} from "@/lib/models"
 import {
   PERMISSION_MODES,
   type PermissionMode,
@@ -25,6 +29,15 @@ import {
 import { type ChatUsageMetadata } from "@/tools"
 import { ContextMeter } from "@/components/context-meter"
 import { ModelSelect } from "@/components/model-select"
+import {
+  Attachment,
+  AttachmentAction,
+  AttachmentActions,
+  AttachmentContent,
+  AttachmentDescription,
+  AttachmentMedia,
+  AttachmentTitle,
+} from "@/components/ui/attachment"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -136,8 +149,10 @@ export function PromptForm({
   models,
   model,
   onModelChange,
-  thinkingMode = "auto",
+  thinkingMode = "medium",
   onThinkingModeChange,
+  contextBudget = 300_000,
+  onContextBudgetChange,
   permissionMode = "assist",
   onPermissionModeChange,
   planMode = false,
@@ -147,7 +162,8 @@ export function PromptForm({
   attachedFiles = [],
   onAttachedFilesChange,
   contextUsage,
-  contextLimit = 128_000,
+  contextLimit = 300_000,
+  contextModelLimit,
   seed,
   onSubmit,
   onStop,
@@ -157,6 +173,8 @@ export function PromptForm({
   onModelChange: (model: string) => void
   thinkingMode?: ThinkingMode
   onThinkingModeChange?: (mode: ThinkingMode) => void
+  contextBudget?: ContextBudget
+  onContextBudgetChange?: (budget: ContextBudget) => void
   permissionMode?: PermissionMode
   onPermissionModeChange?: (mode: PermissionMode) => void
   planMode?: boolean
@@ -167,6 +185,7 @@ export function PromptForm({
   onAttachedFilesChange?: (files: string[]) => void
   contextUsage?: ChatUsageMetadata
   contextLimit?: number
+  contextModelLimit?: number
   seed?: { key: number; text: string } | null
   onSubmit: (
     text: string,
@@ -494,75 +513,52 @@ export function PromptForm({
               )}
 
               {attachedFiles.map((filePath) => (
-                <span
-                  key={`ws:${filePath}`}
-                  className="bg-muted text-foreground inline-flex items-center gap-1 rounded-lg px-2 py-0.5 font-mono text-xs"
-                >
-                  <FileTextIcon className="size-3 opacity-60" />
-                  <span className="max-w-44 truncate">{filePath}</span>
-                  <button
-                    type="button"
-                    aria-label={`移除 ${filePath}`}
-                    onClick={() => removeWorkspaceFile(filePath)}
-                    className="hover:text-destructive opacity-60 hover:opacity-100"
-                  >
-                    <XIcon className="size-3" />
-                  </button>
-                </span>
+                <Attachment key={`ws:${filePath}`} size="sm">
+                  <AttachmentMedia variant="icon">
+                    <FileTextIcon />
+                  </AttachmentMedia>
+                  <AttachmentContent>
+                    <AttachmentTitle>{filePath}</AttachmentTitle>
+                  </AttachmentContent>
+                  <AttachmentActions>
+                    <AttachmentAction
+                      aria-label={`移除 ${filePath}`}
+                      onClick={() => removeWorkspaceFile(filePath)}
+                    >
+                      <XIcon />
+                    </AttachmentAction>
+                  </AttachmentActions>
+                </Attachment>
               ))}
 
-              {localAttachments.map((att) =>
-                att.kind === "image" ? (
-                  <div
-                    key={att.id}
-                    className="group relative flex items-center gap-1.5 rounded-xl border bg-muted/40 p-1 pr-2"
+              {localAttachments.map((att) => (
+                <Attachment key={att.id} size="sm">
+                  <AttachmentMedia
+                    variant={att.kind === "image" ? "image" : "icon"}
                   >
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img
-                      src={att.data}
-                      alt={att.name}
-                      className="size-9 rounded-lg object-cover"
-                    />
-                    <div className="min-w-0 max-w-28">
-                      <div className="truncate text-[11px] font-medium">
-                        {att.name}
-                      </div>
-                      <div className="text-muted-foreground text-[10px]">
-                        {formatBytes(att.size)}
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      aria-label={`移除 ${att.name}`}
-                      onClick={() => removeLocalAttachment(att.id)}
-                      className="hover:text-destructive ml-0.5 opacity-60 hover:opacity-100"
-                    >
-                      <XIcon className="size-3.5" />
-                    </button>
-                  </div>
-                ) : (
-                  <span
-                    key={att.id}
-                    className="bg-primary/10 text-foreground inline-flex items-center gap-1.5 rounded-lg px-2 py-0.5 text-xs"
-                  >
-                    <PaperclipIcon className="size-3 opacity-70" />
-                    <span className="max-w-40 truncate font-mono">
-                      {att.name}
-                    </span>
-                    <span className="text-muted-foreground text-[10px]">
+                    {att.kind === "image" ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img src={att.data} alt={att.name} />
+                    ) : (
+                      <PaperclipIcon />
+                    )}
+                  </AttachmentMedia>
+                  <AttachmentContent>
+                    <AttachmentTitle>{att.name}</AttachmentTitle>
+                    <AttachmentDescription>
                       {formatBytes(att.size)}
-                    </span>
-                    <button
-                      type="button"
+                    </AttachmentDescription>
+                  </AttachmentContent>
+                  <AttachmentActions>
+                    <AttachmentAction
                       aria-label={`移除 ${att.name}`}
                       onClick={() => removeLocalAttachment(att.id)}
-                      className="hover:text-destructive opacity-60 hover:opacity-100"
                     >
-                      <XIcon className="size-3" />
-                    </button>
-                  </span>
-                )
-              )}
+                      <XIcon />
+                    </AttachmentAction>
+                  </AttachmentActions>
+                </Attachment>
+              ))}
             </InputGroupAddon>
           )}
 
@@ -761,13 +757,19 @@ export function PromptForm({
 
             {/* Right: Context ring + Model/Thinking + Circular Send */}
             <div className="ml-auto flex items-center gap-0.5">
-              <ContextMeter usage={contextUsage} limit={contextLimit} />
+              <ContextMeter
+                usage={contextUsage}
+                limit={contextLimit}
+                modelLimit={contextModelLimit}
+              />
               <ModelSelect
                 models={models}
                 value={model}
                 onValueChange={onModelChange}
                 thinkingMode={thinkingMode}
                 onThinkingModeChange={onThinkingModeChange}
+                contextBudget={contextBudget}
+                onContextBudgetChange={onContextBudgetChange}
               />
 
               {isBusy ? (

@@ -1,13 +1,16 @@
 "use client"
 
-import { ChevronDownIcon, SparklesIcon } from "lucide-react"
+import { ChevronDownIcon } from "lucide-react"
 
 import {
+  CONTEXT_BUDGETS,
   THINKING_MODES,
+  isContextBudget,
+  isThinkingMode,
+  type ContextBudget,
   type GatewayModel,
   type ThinkingMode,
 } from "@/lib/models"
-import { Button } from "@/components/ui/button"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -15,119 +18,165 @@ import {
   DropdownMenuLabel,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
-  DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
+import { InputGroupButton } from "@/components/ui/input-group"
 
-const SHORT_THINKING_LABEL: Record<ThinkingMode, string> = {
-  auto: "",
-  low: "低",
-  medium: "中",
-  high: "高",
-  off: "关闭",
+function SettingSubmenu({
+  label,
+  value,
+  children,
+}: {
+  label: string
+  value: string
+  children: React.ReactNode
+}) {
+  return (
+    <DropdownMenuSub>
+      <DropdownMenuSubTrigger delay={0}>
+        <span className="shrink-0">{label}</span>
+        <span className="text-muted-foreground ml-auto min-w-0 truncate">
+          {value}
+        </span>
+      </DropdownMenuSubTrigger>
+      <DropdownMenuSubContent
+        side="right"
+        align="start"
+        sideOffset={8}
+        collisionAvoidance={{
+          side: "shift",
+          align: "shift",
+          fallbackAxisSide: "none",
+        }}
+      >
+        {children}
+      </DropdownMenuSubContent>
+    </DropdownMenuSub>
+  )
 }
 
 export function ModelSelect({
   models,
   value,
   onValueChange,
-  thinkingMode = "auto",
+  thinkingMode = "medium",
   onThinkingModeChange,
+  contextBudget = 300_000,
+  onContextBudgetChange,
 }: {
   models: GatewayModel[]
   value: string
   onValueChange: (value: string) => void
   thinkingMode?: ThinkingMode
   onThinkingModeChange?: (mode: ThinkingMode) => void
+  contextBudget?: ContextBudget
+  onContextBudgetChange?: (budget: ContextBudget) => void
 }) {
-  const current = models.find((m) => m.id === value) ?? models[0]
-  const shortThinking = SHORT_THINKING_LABEL[thinkingMode]
+  const current = models.find((model) => model.id === value) ?? models[0]
+  const modelName = current?.name ?? (value || "未添加模型")
+  const effort =
+    THINKING_MODES.find((mode) => mode.value === thinkingMode) ??
+    THINKING_MODES[0]
+  const budget =
+    CONTEXT_BUDGETS.find((item) => item.value === contextBudget) ??
+    CONTEXT_BUDGETS[0]
 
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
         render={
-          <Button
-            type="button"
-            variant="ghost"
+          <InputGroupButton
             size="sm"
-            aria-label="选择模型与思考强度"
-            className="text-foreground/90 hover:text-foreground h-7 max-w-52 gap-1.5 rounded-full px-2.5 text-xs font-medium"
+            variant="ghost"
+            aria-label={`模型 ${modelName}，思考 ${effort.label}`}
+            className="text-foreground/90 hover:bg-foreground/10 hover:text-foreground aria-expanded:bg-foreground/10 aria-expanded:text-foreground h-7 max-w-60 gap-1.5 rounded-full px-2 text-xs font-normal dark:hover:bg-foreground/15 dark:aria-expanded:bg-foreground/15"
           />
         }
       >
-        <SparklesIcon className="size-3.5 shrink-0 opacity-75" />
-        <span className="truncate">
-          {current?.name ?? (value || "未添加模型")}
+        <span className="min-w-0 truncate">{modelName}</span>
+        <span className="bg-foreground/8 text-muted-foreground shrink-0 rounded-full px-1.5 py-0.5 text-[10px] leading-none">
+          {effort.label}
         </span>
-        {shortThinking && (
-          <span className="text-muted-foreground shrink-0 font-normal">
-            {shortThinking}
-          </span>
-        )}
-        <ChevronDownIcon className="text-muted-foreground size-3.5 shrink-0" />
+        <ChevronDownIcon className="size-3 shrink-0 opacity-60" />
       </DropdownMenuTrigger>
-
       <DropdownMenuContent
         side="top"
         align="end"
         sideOffset={8}
-        className="w-64"
+        className="w-56"
       >
-        <DropdownMenuGroup>
-          <DropdownMenuLabel>模型</DropdownMenuLabel>
+        {onThinkingModeChange && (
+          <SettingSubmenu label="思考" value={effort.label}>
+            <DropdownMenuRadioGroup
+              value={thinkingMode}
+              onValueChange={(next) => {
+                if (isThinkingMode(next)) onThinkingModeChange(next)
+              }}
+            >
+              <DropdownMenuGroup>
+                {THINKING_MODES.map((mode) => (
+                  <DropdownMenuRadioItem
+                    key={mode.value}
+                    value={mode.value}
+                    closeOnClick
+                  >
+                    {mode.label}
+                  </DropdownMenuRadioItem>
+                ))}
+              </DropdownMenuGroup>
+            </DropdownMenuRadioGroup>
+          </SettingSubmenu>
+        )}
+        {onContextBudgetChange && (
+          <SettingSubmenu label="上下文" value={budget.label}>
+            <DropdownMenuRadioGroup
+              value={String(contextBudget)}
+              onValueChange={(next) => {
+                const picked = Number(next)
+                if (isContextBudget(picked)) onContextBudgetChange(picked)
+              }}
+            >
+              <DropdownMenuGroup>
+                {CONTEXT_BUDGETS.map((item) => (
+                  <DropdownMenuRadioItem
+                    key={item.value}
+                    value={String(item.value)}
+                    closeOnClick
+                  >
+                    {item.label}
+                  </DropdownMenuRadioItem>
+                ))}
+              </DropdownMenuGroup>
+            </DropdownMenuRadioGroup>
+          </SettingSubmenu>
+        )}
+        <SettingSubmenu label="模型" value={modelName}>
           <DropdownMenuRadioGroup
             value={value}
             onValueChange={(next) => {
               if (typeof next === "string") onValueChange(next)
             }}
           >
-            {models.length === 0 ? (
-              <DropdownMenuLabel>请先在设置里添加模型</DropdownMenuLabel>
-            ) : (
-              models.map((model) => (
-                <DropdownMenuRadioItem key={model.id} value={model.id}>
-                  <div className="min-w-0">
-                    <div className="truncate text-xs font-medium">
-                      {model.name}
-                    </div>
-                    <div className="text-muted-foreground truncate font-mono text-[10px]">
-                      {model.id}
-                    </div>
-                  </div>
-                </DropdownMenuRadioItem>
-              ))
-            )}
-          </DropdownMenuRadioGroup>
-        </DropdownMenuGroup>
-
-        {onThinkingModeChange && (
-          <>
-            <DropdownMenuSeparator />
             <DropdownMenuGroup>
-              <DropdownMenuLabel>思考强度</DropdownMenuLabel>
-              <DropdownMenuRadioGroup
-                value={thinkingMode}
-                onValueChange={(next) => {
-                  if (typeof next === "string") {
-                    onThinkingModeChange(next as ThinkingMode)
-                  }
-                }}
-              >
-                {THINKING_MODES.map((mode) => (
-                  <DropdownMenuRadioItem key={mode.value} value={mode.value}>
-                    <div className="flex min-w-0 items-baseline gap-1.5">
-                      <span className="shrink-0 text-xs">{mode.label}</span>
-                      <span className="text-muted-foreground truncate text-[11px]">
-                        {mode.description}
-                      </span>
-                    </div>
+              {models.length === 0 ? (
+                <DropdownMenuLabel>请先在设置里添加模型</DropdownMenuLabel>
+              ) : (
+                models.map((model) => (
+                  <DropdownMenuRadioItem
+                    key={model.id}
+                    value={model.id}
+                    closeOnClick
+                  >
+                    {model.name}
                   </DropdownMenuRadioItem>
-                ))}
-              </DropdownMenuRadioGroup>
+                ))
+              )}
             </DropdownMenuGroup>
-          </>
-        )}
+          </DropdownMenuRadioGroup>
+        </SettingSubmenu>
       </DropdownMenuContent>
     </DropdownMenu>
   )

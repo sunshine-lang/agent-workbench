@@ -1,15 +1,7 @@
+import { FolderGit2Icon } from "lucide-react"
+
 import { type GithubRepoToolPart } from "@/tools"
-import { StatusIcon } from "@/components/status-icon"
-import { CodeBlock, CodeBlockContent } from "@/components/ui/code-block"
-import {
-  TraceCollapsible,
-  TraceCollapsibleContent,
-  TraceCollapsibleTrigger,
-  TraceDescription,
-  TraceIcon,
-  TraceLine,
-  TraceTitle,
-} from "@/components/ui/trace"
+import { Tool, ToolDescription, ToolOutput } from "@/components/ui/tool"
 
 const formatCount = new Intl.NumberFormat("en", {
   notation: "compact",
@@ -23,65 +15,37 @@ export function GithubRepoPart({
   part: GithubRepoToolPart
   isStreaming: boolean
 }) {
-  const repo = part.input?.repo ?? "repository"
-
-  if (part.state !== "output-available" && part.state !== "output-error") {
-    return (
-      <TraceLine status={isStreaming ? "running" : "error"}>
-        <TraceIcon>
-          <StatusIcon status={isStreaming ? "running" : "error"} />
-        </TraceIcon>
-        <TraceTitle>
-          {isStreaming ? "Looking up" : "Failed to look up"} {repo}
-        </TraceTitle>
-      </TraceLine>
-    )
-  }
-
-  // The tool returns { error } instead of throwing, so both read the same.
-  const output =
-    part.state === "output-available" ? part.output : { error: part.errorText }
-
-  if ("error" in output) {
-    return (
-      <TraceCollapsible>
-        <TraceCollapsibleTrigger>
-          <TraceLine status="error">
-            <TraceIcon>
-              <StatusIcon status="error" />
-            </TraceIcon>
-            <TraceTitle>Failed to look up {repo}</TraceTitle>
-          </TraceLine>
-        </TraceCollapsibleTrigger>
-        <TraceCollapsibleContent>
-          <CodeBlock size="sm" variant="destructive">
-            <CodeBlockContent wrap className="max-h-64">
-              {output.error}
-            </CodeBlockContent>
-          </CodeBlock>
-        </TraceCollapsibleContent>
-      </TraceCollapsible>
-    )
-  }
+  const repo = part.input?.repo ?? "仓库"
+  const output = part.state === "output-available" ? part.output : null
+  const failed =
+    part.state === "output-error" || (output !== null && "error" in output)
+  const errorText =
+    part.state === "output-error"
+      ? part.errorText
+      : output && "error" in output
+        ? output.error
+        : ""
 
   return (
-    <TraceCollapsible>
-      <TraceCollapsibleTrigger>
-        <TraceLine>
-          <TraceIcon>
-            <StatusIcon />
-          </TraceIcon>
-          <TraceTitle>Looked up {repo}</TraceTitle>
-          <TraceDescription>{formatCount(output.stars)} stars</TraceDescription>
-        </TraceLine>
-      </TraceCollapsibleTrigger>
-      <TraceCollapsibleContent>
-        <CodeBlock size="sm">
-          <CodeBlockContent wrap className="max-h-64">
-            {JSON.stringify(output, null, 2)}
-          </CodeBlockContent>
-        </CodeBlock>
-      </TraceCollapsibleContent>
-    </TraceCollapsible>
+    <Tool
+      state={part.state}
+      streaming={isStreaming}
+      failed={failed}
+      icon={<FolderGit2Icon />}
+      runningTitle={`正在查看 ${repo}`}
+      failedTitle={`查看失败 ${repo}`}
+      title={output && !("error" in output) ? `已查看 ${repo}` : `查看 ${repo}`}
+      description={
+        output && !("error" in output) ? (
+          <ToolDescription>{formatCount(output.stars)} stars</ToolDescription>
+        ) : undefined
+      }
+    >
+      {failed ? (
+        <ToolOutput failed>{errorText}</ToolOutput>
+      ) : output && !("error" in output) ? (
+        <ToolOutput>{JSON.stringify(output, null, 2)}</ToolOutput>
+      ) : null}
+    </Tool>
   )
 }

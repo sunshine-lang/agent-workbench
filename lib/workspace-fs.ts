@@ -33,16 +33,11 @@ export interface WorkspaceTreeNode {
   children?: WorkspaceTreeNode[]
 }
 
-const STARTER_README = `# 欢迎来到你的 AI 工作区
+const STARTER_README = `# 工作区
 
-这里是由 AI 助手管理的 \`workspace/\` 目录。
+这里是 Agent 的沙箱。对话里的文件工具只能读写这个目录。
 
-你可以直接在对话中让 AI 帮你：
-- 查看工作区里有哪些文件
-- 创建笔记、代码或小型 HTML 页面
-- 读取并修改已有的文件
-
-所有文件操作都限制在 \`workspace/\` 目录内，不会影响项目其他文件。
+在这里产生的笔记、页面和脚本都留在本机，不会进 git。模板仓库只保留这份说明。
 `
 
 let initialized = false
