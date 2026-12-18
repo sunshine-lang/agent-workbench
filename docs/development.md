@@ -1,0 +1,60 @@
+# 开发指南
+
+[回到首页](../README.md) · [工具与权限](permissions.md) · [添加工具](#添加工具)
+
+如果只想换个角色，先改 [`app/api/chat/route.ts`](../app/api/chat/route.ts) 里传给 `streamText` 的 `system`。根目录的 [`AGENTS.md`](../AGENTS.md) 面向修改仓库代码的助手，工作台不会自动把它发送给模型。
+
+## 跟着一次文件修改读代码
+
+以[首页示例](../README.md#试着整理一份笔记)的第二条消息为例。用户想把 `notes/outline.md` 的标题改为「工作区使用须知」。如果模型调用 `edit_file`，可以按下面的顺序跟踪。
+
+1. [输入框](../components/prompt-form.tsx)收集消息和附件。[聊天组件](../components/chat.tsx)把当前会话、模型、权限、计划模式和预算发给 `POST /api/chat`。
+2. [聊天路由](../app/api/chat/route.ts)检查模型 ID 的格式，按[工具注册表](../tools/index.ts)选择可用工具，校验消息，把本轮引用的文本加入系统提示。开启计划模式时，模型拿不到 `edit_file`。
+3. [上下文处理](../lib/context-budget.ts)按预算保留最近的消息，从更早的消息中摘取文本和工具信息作为摘要。路由调用 [SiliconFlow 客户端](../lib/siliconflow.ts)，开始流式生成。
+4. [`edit_file` 的实现](../tools/workspace.ts)接收相对路径和一组 `oldText`、`newText`。[文件模块](../lib/workspace-fs.ts)检查路径，按顺序替换文本，保存改动前的内容并写回文件。[差异计算](../lib/diff.ts)给出增删行。
+5. [消息组件](../components/chat-message.tsx)识别 `tool-edit_file`。[文件变更行](../components/parts/file-change-row.tsx)显示文件名和增删行数。点击文件名后，[工作台](../components/workspace.tsx)打开[工作区面板](../components/workspace-panel.tsx)，通过[文件接口](../app/api/workspace/route.ts)读取内容和上一个版本。
+
+## 添加工具
+
+第一次改模板，建议先做个小练习。现有的 [`github_repo`](../tools/github_repo.ts) 已经返回 `stars` 和 `forks`，但[结果卡片](../components/parts/github-repo-part.tsx)的摘要只显示星数。在 `ToolDescription` 里加上 `formatCount(output.forks)`，再让 Agent 查询 `shadcn-ui/chatbot-template`。卡片摘要应同时显示星数和分叉数，无需修改 GitHub 请求。
+
+要新增一个独立工具，可以沿着这张卡片反查它的定义。
+
+| 步骤 | 改动位置 | 留意什么 |
+| --- | --- | --- |
+| 1. 定义工具 | 参照 [`tools/github_repo.ts`](../tools/github_repo.ts) 新建 `tools/<name>.ts` | 用 `tool()` 声明用途、输入和输出。服务端能直接完成的操作提供 `execute`，需要等待用户回答的工具参考 [`ask_user`](../tools/ask_user.ts) |
+| 2. 注册 | [`tools/index.ts`](../tools/index.ts) | 把工具加入 `baseTools`。对象的键就是模型看到的工具名。只有允许在计划模式下调用的工具才加入 `readOnlyTools` |
+| 3. 展示 | [`components/parts/`](../components/parts/) 和 [`components/chat-message.tsx`](../components/chat-message.tsx) | 参照 `tool-github_repo`，在 `StepPart`、`isStepPart` 和 `renderStepPart` 三处接入 `tool-<name>`，处理等待、成功和错误状态 |
+| 4. 验证 | [项目脚本](../package.json)和浏览器 | 运行 `pnpm typecheck`、`pnpm lint`。用正常输入和无效输入分别试一次，再开计划模式确认工具是否按预期可用 |
+
+工具消息的类型从定义推断。需要在界面里回答或批准的工具，还要在[聊天组件](../components/chat.tsx)中接收输入并通过 `addToolOutput` 传回结果。使用新工具的约定可以写进系统提示，读写范围和审批规则要在执行代码里检查。
+
+## 内置工具
+
+| 工具 | 用途 | 实现 |
+| --- | --- | --- |
+| `list_files`、`read_file` | 列出目录，读取文本 | [工作区工具](../tools/workspace.ts) |
+| `write_file`、`edit_file`、`delete_file` | 新建或整份覆盖，精确替换，删除文件或目录。改已有文件优先用 `edit_file` | [工作区工具](../tools/workspace.ts) · [读写实现](../lib/workspace-fs.ts) |
+| `run_command` | 浏览器处理审批和请求，服务端运行命令 | [命令策略](../lib/command-policy.ts) · [请求](../lib/workspace-command.ts) · [执行](../app/api/workspace/exec/route.ts) |
+| `web_search` | 用 Tavily 搜索网页。需要批准时由浏览器在用户同意后发起请求 | [工具定义](../tools/web_search.ts) · [搜索接口](../app/api/web-search/route.ts) |
+| `github_repo` | 查询公开 GitHub 仓库的简介、语言、星数等 | [仓库查询](../tools/github_repo.ts) |
+| `ask_user` | 每道问题给三个选项，也接受自由输入。收到答案后继续对话 | [工具定义](../tools/ask_user.ts) · [问题卡片](../components/question-card.tsx) |
+
+## 模型和上下文
+
+- [初始设置](../lib/settings.ts)的模型列表为空。用户在[模型设置](../components/settings-dialog.tsx)里添加模型后才能选择。服务端校验 ID 格式，可用性和工具调用能力取决于所选模型。
+- [思考档位](../lib/siliconflow.ts)从低到极高，对应请求中的 `thinking_budget` 为 2,048、4,096、8,192、16,384 token。模型是否支持这些参数由服务商决定。
+- [上下文设置](../lib/models.ts)提供 300K、600K、1M 三档。当前[聊天路由](../app/api/chat/route.ts)会取用户预算和本地估算窗口中的较小值。按现有规则，ID 含 `qwen3` 的模型按 131,072 计算，其他按 128,000 计算。因此把 300K 调到 1M 也不会增大当前路由的裁剪窗口。实际用量以服务商统计为准。
+- [输入框](../components/prompt-form.tsx)允许一条消息引用最多 5 个工作区文件，另可上传最多 5 个本地附件。聊天路由对引用的文本和上传的文本分别处理，每份最多取 64,000 个 UTF-16 码元，按 JavaScript 字符串长度计。
+- [生成配置](../app/api/chat/route.ts)设置 `isStepCount(8)` 和 `maxOutputTokens: 16384`，并传入请求的中断信号。连接断开时会通知模型端停止生成。
+
+## 常用命令
+
+| 命令 | 用途 |
+| --- | --- |
+| `pnpm dev --hostname 127.0.0.1` | 启动开发服务器，只监听本机地址 |
+| `pnpm typecheck` | 检查 TypeScript 类型 |
+| `pnpm lint` | 运行 ESLint |
+| `pnpm build` | 生成生产构建 |
+
+本地对话需要先按[快速开始](../README.md#快速开始)配置密钥。测试文件工具时，请用临时样例，保留仓库自带的 `workspace/README.md`。

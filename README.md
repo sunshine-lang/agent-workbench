@@ -1,149 +1,91 @@
 # Agent Workbench
 
-一个跑在本机的 Agent 工作台模板。左边是对话，右边是 `workspace/` 文件夹。模型可以读改这里的文件、搜索网页，也可以在这个目录里跑命令。
+一个在本机运行的中文 Agent 工作台模板。左边和 Agent 对话，右边打开它写的文件，逐行看改动。
 
-下次做新的 Agent，从这里接着改：流式对话、工具调用、文件边界和上下文裁剪已经接好。你要加的是自己的工具和提示词。
+工作台用 Next.js 和 AI SDK 搭建，支持流式对话、网页搜索和命令执行。要做自己的 Agent，可以从修改系统提示或添加工具开始。
 
-界面是中文的。对话走 [SiliconFlow](https://siliconflow.cn) 的 OpenAI 兼容接口，网页搜索走 [Tavily](https://tavily.com)。项目从 [shadcn/chatbot-template](https://github.com/shadcn-ui/chatbot-template) 继续开发，对话流和工具卡片沿用那套结构。
+[快速开始](#快速开始) · [试着整理一份笔记](#试着整理一份笔记) · [工具与权限](docs/permissions.md) · [添加工具](docs/development.md#添加工具)
 
-## 界面
+![左侧是会话列表，中间是 Agent 整理出的提纲，右侧打开了工作区里的 notes/outline.md](docs/images/workspace.png)
 
-左边是会话列表和当前对话，右边可以打开工作区里的文件。模型、连接状态和权限在设置里。
+## 快速开始
 
-![当前对话，侧边栏里每段会话各自独立](docs/images/chat.png)
+准备好 Git、Node.js（推荐 24）、pnpm 和一个 [硅基流动（SiliconFlow）](https://siliconflow.cn/) API Key。工作台和文件在本机，模型在云端。对话、引用的文件内容和工具结果可能会发给 SiliconFlow。
 
-![打开工作区后，可以直接看对话里提到的文件](docs/images/workspace.png)
+> [!WARNING]
+> 仅供可信的本机环境使用。聊天、文件和命令接口没有登录验证。命令以 `workspace/` 为起始目录，仍可能影响本机其他文件。请勿把服务直接开放到局域网或公网。
 
-![在设置里添加模型，密钥留在服务端](docs/images/settings.png)
+### 1. 安装依赖
 
-## 打开之后
-
-- 侧边栏按时间列出对话，可以置顶、改名、搜索。每段对话只保存自己的消息，存在这台浏览器的 localStorage 里。
-- 输入框里选模型、思考档位和上下文预算，也可以附上工作区文件，或从本机上传文本和图片。
-- 回复按片段渲染：正文、推理过程、工具调用、网页来源，以及模型向你提的问题。
-- 右侧是工作区文件树。改过的文件能看 diff，点一个文件就能把它附到下一条消息。
-- 设置里管理模型、权限、主题，也可以把对话导出成 JSON 或 Markdown。
-
-## 一次回复怎么发生
-
-1. 浏览器把当前对话、模型、思考档位、上下文预算和权限模式发给 `POST /api/chat`。
-2. 服务端检查模型 id 的形状，再按权限组装工具。计划模式只留下列目录、读文件、查公开仓库、向你提问和网页搜索。
-3. 这条消息附上的文件被读进系统提示。工作区文件和上传文本各最多 5 个，单个内容截到 64KB。
-4. 历史按预算裁剪。最近的消息保持原文，更早的轮次压成一段摘要。
-5. 模型最多连续调用 8 步工具，单次输出上限 16384 token。浏览器断开时，生成会中止。
-6. 文件工具经过 `lib/workspace-fs.ts`，命令经过 `lib/command-policy.ts`，通过之后才真正执行。
-7. 流回到浏览器。`components/chat-message.tsx` 按片段类型渲染，工作区面板随之刷新。
-
-## 边界
-
-改这个模板之前，先知道这四条边界写在哪里。
-
-**文件。** 工具收到的路径都相对于 `workspace/`。`resolveSafePath` 会拒绝跳出这个目录。单个文件的读写上限是 512KB。文件树不列出 `node_modules`、`.git` 和 `.DS_Store`。
-
-**命令。** `run_command` 的工作目录是 `workspace/`，超时 15 秒，标准输出和标准错误各截到 12000 个字符。命令策略看的是命令文本：离开工作区、提升权限，以及把下载的脚本直接交给 shell 执行，都会停下来等你批准。「请求批准」模式下，联网命令也会先问你。「完全访问」不再为联网停下来。无论哪一档，文件工具都不能写到 `workspace/` 外面。
-
-**对话。** 一段聊天看不到另一段的记录。需要留下来的结论，写进 `workspace/` 里的文件。别的对话要读那个文件，才会知道这件事。
-
-**提示词。** 工作台自己的系统提示写在 `app/api/chat/route.ts`。仓库根目录的 `AGENTS.md` 是给修改这份代码的编码 Agent 看的，不会自动进入工作台对话。
-
-## 自带的工具
-
-| 工具 | 做什么 |
-| --- | --- |
-| `list_files` | 列出工作区里的文件和目录 |
-| `read_file` | 读取一个文本文件 |
-| `edit_file` | 按搜索替换修改已有文件。改现有文件时优先用它 |
-| `write_file` | 新建文件，或整份覆盖一个小文件 |
-| `delete_file` | 删除工作区里的文件 |
-| `run_command` | 在 `workspace/` 里执行 shell 命令 |
-| `web_search` | 用 Tavily 搜索公开网页 |
-| `github_repo` | 查询一个公开 GitHub 仓库的简介、星数、语言 |
-| `ask_user` | 向你提一个或多个问题，每题三个选项，也可以自己输入 |
-
-`ask_user` 没有服务端 `execute`。问题渲染在界面上，你回答之后，这段对话才继续。
-
-## 权限
-
-整台工作台共用一套权限，不按对话分开。
-
-| 模式 | 行为 |
-| --- | --- |
-| 请求批准 | 工作区内的读、改、删直接执行。网页搜索，以及任何联网或指向工作区外的命令，先等你点头 |
-| 帮我批准 | 日常编辑和普通命令直接执行，包括常规的联网。离开工作区、提权、下载后执行脚本时才询问 |
-| 完全访问 | 联网命令不再询问。文件工具仍然只在工作区内 |
-
-计划模式是另一把开关。打开之后，模型可以读文件、搜索、向你提问，不能写文件、删文件或跑命令。它会先给出步骤，等你关掉计划模式再动手。
-
-你拒绝一次操作之后，系统提示要求模型不要原样重试。
-
-## 本地运行
-
-需要 Node.js 和 pnpm。
-
-```bash
+```sh
+git clone https://github.com/sunshine-lang/agent-workbench.git
+cd agent-workbench
 pnpm install
-cp .env.example .env.local
-pnpm dev
 ```
 
-在 `.env.local` 里填上密钥：
+### 2. 配置密钥
 
-| 变量 | 作用 |
-| --- | --- |
-| `SILICONFLOW_API_KEY` | 对话和拉取模型列表。不填就发不出消息 |
-| `TAVILY_API_KEY` | `web_search`。不填时搜索会失败，聊天和文件工具仍可用 |
+在项目根目录把 [`.env.example`](.env.example) 复制为 `.env.local`。在 macOS 或 Linux 上用 `cp .env.example .env.local`，在 Windows PowerShell 里用 `Copy-Item .env.example .env.local`。打开新文件，填好第一行的密钥就能试用下面的例子。
 
-然后打开设置，在「模型与 API」里添加一个 SiliconFlow 的模型 id，例如 `Qwen/Qwen3-8B`。服务端只校验 id 的形状，不内置模型名单。思考档位分低、中、高、极高，对应的思考预算是 2048、4096、8192、16384 token。上下文预算可选 300K、600K 或 1M，实际发送量不会超过该模型的上下文窗口。这里的 token 数是按字符估算的，中文大约一字一 token，用来裁剪历史，不是供应商账单上的精确用量。
-
-`.env.local` 已在 `.gitignore` 里。`workspace/` 里除了 `README.md`，其余文件也只留在本机。
-
-常用脚本：
-
-```bash
-pnpm dev        # 开发
-pnpm typecheck  # 类型检查
-pnpm lint       # ESLint
-pnpm build      # 生产构建
+```dotenv
+SILICONFLOW_API_KEY=替换成你的密钥
+TAVILY_API_KEY=
 ```
 
-## 加一个工具
+只有网页搜索需要 [Tavily](https://tavily.com/) 的密钥。`.env.local` 已加入 [Git 忽略规则](.gitignore)，请勿提交密钥。
 
-工具名就是文件名。模型、类型和界面用的是同一个名字。
+### 3. 启动并添加模型
 
-1. 新建 `tools/<name>.ts`，导出一个 `tool()`。写清 `description`、`inputSchema`，以及服务端执行时的 `execute`。需要人在界面里回答的工具不要写 `execute`，像现成的 `ask_user`。
-2. 在 `tools/index.ts` 的 `baseTools` 里注册。会改文件或跑命令的工具不要放进 `readOnlyTools`，否则计划模式也能调用它。
-3. 在 `components/parts/` 里写这个工具的展示，并在 `components/chat-message.tsx` 增加 `case "tool-<name>"`。
+```sh
+pnpm dev --hostname 127.0.0.1
+```
 
-消息类型由工具定义推断。改了入参或返回值的字段，对应组件会在 `pnpm typecheck` 里报错，而不是运行时变成 `undefined`。
+打开 [http://127.0.0.1:3000](http://127.0.0.1:3000)。如果端口已被占用，以终端显示的地址为准。
 
-系统提示在 `app/api/chat/route.ts`。如果新工具有使用约定，例如「改文件优先用某个工具」，写在那里，模型每一轮都能看到。
+点左下角齿轮，进入「模型与 API」。先点「测试连接」，成功后点「从硅基流动拉取模型列表」。选一个支持工具调用的对话模型，点「添加」。也可以手动填写模型 ID。回到输入框，确认右下角显示了模型名。
 
-## 代码地图
+<details>
+<summary>查看模型设置截图</summary>
 
-| 路径 | 内容 |
+![模型与 API 页面里的测试连接、拉取列表和添加按钮](docs/images/settings.png)
+
+</details>
+
+## 试着整理一份笔记
+
+仓库自带一份[工作区说明](workspace/README.md)。打开新会话，确认计划模式已关闭，发送下面这句话。
+
+> 读取工作区里的 `README.md`，把内容整理成两条要点，写入 `notes/outline.md`。第一行写 `# 提纲`。如果目标文件已经存在，请停下来，不要覆盖。
+
+点回复里的「已新建 notes/outline.md」，在右侧查看文件。看到标题和两条要点后，再发一条消息。
+
+> 把 `notes/outline.md` 的标题从 `# 提纲` 改成 `# 工作区使用须知`，保留正文。
+
+展开回复里「已编辑」旁边的箭头，或点右侧工作区顶部的「+」→「变更」。如果只改了标题，你会看到这样的差异。
+
+```diff
+-# 提纲
++# 工作区使用须知
+```
+
+## 日常使用
+
+- 想先看方案，在输入框的「+」菜单里打开**计划模式**。此时 Agent 能读文件、搜索和提问，不能改文件或运行命令。关掉后再让它执行。
+- 输入 `@` 引用工作区文件，也可以上传文本或图片。在输入框右下角切换模型或调整思考档位。
+- [侧边栏](docs/images/chat.png)可以搜索、置顶和重命名会话。每段对话的历史单独保存在当前浏览器中，所有会话共用一个 `workspace/`。换个会话继续工作时，可以让 Agent 读取上次写下的笔记。
+- 默认允许直接改写和删除工作区文件。即使选择「请求批准」，这两项也不会逐次询问。详见[工具与权限](docs/permissions.md)。
+
+## 改成自己的 Agent
+
+| 想改什么 | 从这里开始 |
 | --- | --- |
-| `app/api/chat/route.ts` | 系统提示、附件注入、历史裁剪、流式响应 |
-| `lib/context-budget.ts` | 按预算丢掉更早的轮次，并生成摘要 |
-| `lib/models.ts` | 上下文窗口、思考档位、模型 id 校验 |
-| `lib/siliconflow.ts` | SiliconFlow 客户端，以及思考预算 |
-| `lib/permissions.ts` | 三种权限和计划模式写进提示词的那一段 |
-| `lib/command-policy.ts` | 哪些命令必须停下来问人 |
-| `lib/workspace-fs.ts` | 工作区路径检查和文件读写 |
-| `lib/workspace-command.ts` | 浏览器侧发起命令执行 |
-| `app/api/workspace/exec/route.ts` | 真正执行命令的地方 |
-| `tools/` | 一个文件一个工具 |
-| `components/chat.tsx` | 对话状态，以及发给 `/api/chat` 的请求 |
-| `components/chat-message.tsx` | 按片段类型选择渲染组件 |
-| `components/workspace.tsx` | 会话列表和工作区并排布局 |
-| `components/workspace-panel.tsx` | 文件树、预览和 diff |
-| `components/prompt-form.tsx` | 输入框、附件、模型和权限 |
+| Agent 的角色、回复方式和工具使用约定 | [聊天路由里的系统提示](app/api/chat/route.ts) |
+| 新增工具，显示调用过程和结果 | [添加工具](docs/development.md#添加工具) · [注册表](tools/index.ts) · [消息组件](components/chat-message.tsx) |
+| 文件读写和命令审批 | [文件操作](lib/workspace-fs.ts) · [命令策略](lib/command-policy.ts) |
+| 模型接入和长对话裁剪 | [SiliconFlow 客户端](lib/siliconflow.ts) · [上下文预算](lib/context-budget.ts) |
 
-## 放到公网之前
+[开发指南](docs/development.md) 以一次文件修改为例，说明请求怎样从输入框走到文件，再把结果显示在对话里。使用中遇到问题可以[提交 Issue](https://github.com/sunshine-lang/agent-workbench/issues)，请先移除密钥和私人文件内容。
 
-`/api/chat` 和 `/api/workspace/exec` 都没有登录。谁能打开这个页面，谁就能花你的 SiliconFlow 额度，并在服务器上、以 `workspace/` 为工作目录执行命令。本机自己用是合适的。
+## 来源与许可
 
-放到别人也能访问的地址之前，至少加上身份验证，并限制请求频率和花费。单次请求已经限制了模型 id、输出长度和工具步数，也会在连接断开时停掉生成。这些限制管的是一次请求，不管一整天的用量。
-
-## 许可证
-
-[MIT](LICENSE)。版权归属 shadcn。本仓库在 [shadcn/chatbot-template](https://github.com/shadcn-ui/chatbot-template) 的基础上继续开发。
+基于 [shadcn-ui/chatbot-template](https://github.com/shadcn-ui/chatbot-template) 开发，沿用上游的对话流和工具卡片。采用 [MIT 许可](LICENSE)，保留 shadcn 的版权声明。
