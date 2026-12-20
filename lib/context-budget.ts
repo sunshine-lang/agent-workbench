@@ -6,12 +6,17 @@ export interface CompactableMessage {
   parts: ReadonlyArray<{ type: string }>
 }
 
-export function estimateTokens(text: string) {
+// Keep the fractional cost until a whole string has been assembled.
+function tokenWeight(text: string) {
   let tokens = 0
   for (let i = 0; i < text.length; i++) {
     tokens += text.charCodeAt(i) > 0xff ? 1 : 0.25
   }
-  return Math.ceil(tokens)
+  return tokens
+}
+
+export function estimateTokens(text: string) {
+  return Math.ceil(tokenWeight(text))
 }
 
 function inputTokenBudget(sendLimit: number, extraTokens: number) {
@@ -36,10 +41,6 @@ function safeStringify(value: unknown) {
 
 function messageTokens(message: CompactableMessage) {
   return estimateTokens(safeStringify(message.parts)) + 8
-}
-
-function messagesTokens(messages: readonly CompactableMessage[]) {
-  return messages.reduce((sum, message) => sum + messageTokens(message), 0)
 }
 
 function toolHint(name: string, input: Record<string, unknown> | null) {
@@ -83,28 +84,34 @@ function summaryLine(message: CompactableMessage) {
   return `- ${role}：${clip}`
 }
 
-function buildSummary(
-  dropped: readonly CompactableMessage[],
-  tokenBudget: number
-) {
+// As more messages fall out of the window, add just the new summary line.
+// The retained lines are bounded by the summary budget, even for long chats.
+function createSummary(limit: number) {
   const header = "更早的对话已压缩，最近的消息保持原文。"
-  const lines = dropped
-    .map(summaryLine)
-    .filter((line): line is string => Boolean(line))
+  const lines: string[] = []
+  let weight = tokenWeight(header)
   let skipped = 0
-  while (lines.length > 0) {
-    const text = [
-      header,
-      skipped > 0 ? `更早还有 ${skipped} 轮已略过。` : "",
-      ...lines,
-    ]
-      .filter(Boolean)
-      .join("\n")
-    if (estimateTokens(text) <= tokenBudget) return text
-    lines.shift()
-    skipped++
+  let notice = ""
+
+  return {
+    append(message: CompactableMessage) {
+      const line = summaryLine(message)
+      if (!line) return
+      lines.push(line)
+      weight += tokenWeight("\n" + line)
+      while (lines.length && weight + tokenWeight(notice) > limit) {
+        weight -= tokenWeight("\n" + lines.shift()!)
+        skipped++
+        notice = `\n更早还有 ${skipped} 轮已略过。`
+      }
+    },
+    get tokens() {
+      return Math.ceil(weight + (lines.length ? tokenWeight(notice) : 0))
+    },
+    get text() {
+      return lines.length ? [header + notice, ...lines].join("\n") : header
+    },
   }
-  return header
 }
 
 function shrinkStrings(value: unknown, maxChars: number): unknown {
@@ -124,35 +131,18 @@ function shrinkStrings(value: unknown, maxChars: number): unknown {
   return next
 }
 
-function cloneMessage<T>(message: T): T {
-  return structuredClone(message)
-}
-
-function shrinkOldest<T extends CompactableMessage>(
-  kept: readonly T[],
-  budget: number,
-  summaryTokens: number
+// Only the newest message can still be over budget once all older turns
+// have been dropped. Each trial builds a fresh value from the original.
+function shrinkMessage<T extends CompactableMessage>(
+  message: T,
+  budget: number
 ) {
-  if (messagesTokens(kept) + summaryTokens <= budget) return kept.slice()
-  const original = kept.map((message) => cloneMessage(message))
-  const next = original.map((message) => cloneMessage(message))
-
-  let cap = 8_000
-  while (messagesTokens(next) + summaryTokens > budget && cap >= 160) {
-    for (let i = 0; i < next.length - 1; i++) {
-      next[i] = shrinkStrings(cloneMessage(original[i]), cap) as T
-    }
-    if (messagesTokens(next) + summaryTokens <= budget) return next
-    cap = Math.floor(cap / 2)
+  let result = message
+  for (let cap = 8_000; cap >= 160; cap = Math.floor(cap / 2)) {
+    result = shrinkStrings(message, cap) as T
+    if (messageTokens(result) <= budget) break
   }
-
-  cap = 8_000
-  while (messagesTokens(next) + summaryTokens > budget && cap >= 160) {
-    const last = next.length - 1
-    next[last] = shrinkStrings(cloneMessage(original[last]), cap) as T
-    cap = Math.floor(cap / 2)
-  }
-  return next
+  return result
 }
 
 /**
@@ -168,41 +158,36 @@ export function fitMessagesToBudget<T extends CompactableMessage>(
   if (messages.length === 0) return { messages: [], summary: null }
 
   const budget = inputTokenBudget(sendLimit, extraTokens)
-  let start = 0
-  while (
-    start < messages.length - 1 &&
-    messagesTokens(messages.slice(start)) > budget
-  ) {
-    start++
+  const last = messages.length - 1
+  let start = last
+  let room = budget - messageTokens(messages[last])
+  const costs: number[] = []
+
+  // Walk backwards once. Keep the costs for any turns the summary displaces.
+  while (start > 0 && room > 0) {
+    const cost = messageTokens(messages[start - 1])
+    if (cost > room) break
+    costs.push(cost)
+    room -= cost
+    start--
   }
 
-  let summary =
-    start > 0
-      ? buildSummary(
-          messages.slice(0, start),
-          Math.min(1_500, Math.floor(budget * 0.2))
-        )
-      : null
+  if (start === 0 && room >= 0)
+    return { messages: messages.slice(), summary: null }
 
-  while (
-    summary &&
-    start < messages.length - 1 &&
-    messagesTokens(messages.slice(start)) + estimateTokens(summary) > budget
-  ) {
-    start++
-    summary = buildSummary(
-      messages.slice(0, start),
-      Math.min(1_500, Math.floor(budget * 0.2))
-    )
+  const summary = createSummary(Math.min(1_500, Math.floor(budget * 0.2)))
+  for (let i = 0; i < start; i++) summary.append(messages[i])
+  while (start < last && room < summary.tokens) {
+    room += costs.pop()!
+    summary.append(messages[start++])
   }
 
-  const kept = messages.slice(start)
-  const summaryTokens = summary ? estimateTokens(summary) : 0
-  if (messagesTokens(kept) + summaryTokens <= budget) {
-    return { messages: kept.slice(), summary }
-  }
+  const reserved = start > 0 ? summary.tokens : 0
   return {
-    messages: shrinkOldest(kept, budget, summaryTokens),
-    summary,
+    messages:
+      room < reserved
+        ? [shrinkMessage(messages[last], budget - reserved)]
+        : messages.slice(start),
+    summary: start > 0 ? summary.text : null,
   }
 }
