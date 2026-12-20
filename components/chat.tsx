@@ -30,6 +30,7 @@ import { QuestionCard } from "@/components/question-card"
 import { StatusIcon } from "@/components/status-icon"
 import { Suggestions } from "@/components/suggestions"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
+import { Button } from "@/components/ui/button"
 import {
   Empty,
   EmptyContent,
@@ -47,6 +48,8 @@ import {
   MessageScrollerViewport,
 } from "@/components/ui/message-scroller"
 import { Trace, TraceIcon, TraceLine, TraceTitle } from "@/components/ui/trace"
+
+const HISTORY_PAGE_SIZE = 30
 
 function shouldConfirmTool(
   part: PendingApprovalPart,
@@ -130,6 +133,16 @@ export function Chat({
   })
 
   const lastMessage = messages.at(-1)
+
+  // Page only the view. Keep the SDK's full history for sending and editing.
+  const [firstVisible, setFirstVisible] = React.useState(() =>
+    Math.max(0, initialMessages.length - HISTORY_PAGE_SIZE)
+  )
+
+  function showEarlier() {
+    setFirstVisible(Math.max(0, firstVisible - HISTORY_PAGE_SIZE))
+  }
+
   const seenWrites = React.useRef(new Set<string>())
 
   // The SDK appends tool results to the current assistant turn only.
@@ -284,22 +297,37 @@ export function Chat({
           </Empty>
         </div>
       ) : (
-        <MessageScrollerProvider>
+        <MessageScrollerProvider autoScroll>
           <MessageScroller className="flex-1">
-            <MessageScrollerViewport>
+            <MessageScrollerViewport
+              preserveScrollOnPrepend
+              onScroll={(event) => {
+                if (firstVisible > 0 && event.currentTarget.scrollTop <= 8) {
+                  showEarlier()
+                }
+              }}
+            >
+              {firstVisible > 0 && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="mx-auto mt-3 flex text-muted-foreground"
+                  onClick={showEarlier}
+                >
+                  查看更早的消息（还有 {firstVisible} 条）
+                </Button>
+              )}
               <MessageScrollerContent className="mx-auto flex w-full max-w-2xl flex-col gap-6 px-6 py-6">
-                {messages.map((message) => (
-                  <MessageScrollerItem
-                    key={message.id}
-                    messageId={message.id}
-                    scrollAnchor={message.role === "user"}
-                  >
+                {messages.slice(firstVisible).map((message) => (
+                  <MessageScrollerItem key={message.id} messageId={message.id}>
                     <ChatMessage
                       message={message}
                       isStreaming={isBusy && message.id === lastMessage?.id}
                       onOpenFile={onOpenFile}
                       canEdit={
-                        message.role === "user" && !isBusy && Boolean(resolvedModel)
+                        message.role === "user" &&
+                        !isBusy &&
+                        Boolean(resolvedModel)
                       }
                       onEdit={handleEdit}
                       onRetry={
@@ -453,11 +481,23 @@ export function Chat({
             const payloadText =
               badges.length > 0 ? `${badges.join(" ")}\n\n${bodyText}` : bodyText
 
+            const editedIndex = editingId
+              ? messages.findIndex((item) => item.id === editingId)
+              : -1
+            if (editedIndex >= 0) {
+              // Returning to an edit draft can truncate history before this page.
+              setFirstVisible(
+                Math.min(
+                  firstVisible,
+                  Math.max(0, editedIndex + 1 - HISTORY_PAGE_SIZE)
+                )
+              )
+            }
             const editedFiles =
-              editingId && imageFiles.length === 0
-                ? (messages
-                    .find((item) => item.id === editingId)
-                    ?.parts.filter((part) => part.type === "file") ?? [])
+              editedIndex >= 0 && imageFiles.length === 0
+                ? messages[editedIndex].parts.filter(
+                    (part) => part.type === "file"
+                  )
                 : imageFiles
 
             sendMessage(

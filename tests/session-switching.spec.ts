@@ -283,3 +283,102 @@ test("分段返回的代码和表格在生成中、完成后都能正常显示",
   await expect(code.getByRole("button", { name: "Copy" })).toBeVisible()
   await expect(page.getByRole("cell", { name: "3" })).toBeVisible()
 })
+
+async function openLongChat(page: Page) {
+  await page.evaluate(() => {
+    const sessions = JSON.parse(localStorage.getItem("chat-sessions-v1")!)
+    sessions[0].messages = Array.from({ length: 75 }, (_, index) => ({
+      id: "history-" + index,
+      role: index % 2 ? "assistant" : "user",
+      parts: [{ type: "text", text: "历史记录 " + index }],
+    }))
+    localStorage.setItem("chat-sessions-v1", JSON.stringify(sessions))
+  })
+  await page.reload()
+  const viewport = page.getByRole("region", { name: "Messages" })
+  const items = viewport.locator("[data-message-id]")
+  await expect(items).toHaveCount(30)
+  await expect(items.first()).toHaveAttribute("data-message-id", "history-45")
+  await expect(items.last()).toBeInViewport()
+  return { viewport, items }
+}
+
+test("上翻分批补齐旧消息，保留之前的阅读位置", async ({ page }) => {
+  const { viewport, items } = await openLongChat(page)
+  for (const [index, count] of [
+    [45, 60],
+    [15, 75],
+  ]) {
+    const anchor = viewport.locator('[data-message-id="history-' + index + '"]')
+    const topAtStart = await anchor.evaluate((node) => {
+      const region = node.closest('[role="region"]')!
+      return node.getBoundingClientRect().top + region.scrollTop
+    })
+    await viewport.hover()
+    await page.mouse.wheel(0, -20000)
+    await expect(items).toHaveCount(count)
+    await expect(anchor).toBeInViewport()
+    await expect
+      .poll(async () => Math.abs((await anchor.boundingBox())!.y - topAtStart))
+      .toBeLessThan(3)
+  }
+  await expect(items.first()).toHaveAttribute("data-message-id", "history-0")
+  await expect(
+    page.getByRole("button", { name: /查看更早的消息/ })
+  ).toHaveCount(0)
+})
+
+test("只显示最近 30 条时发送完整历史，读旧消息时新回答不抢位置", async ({
+  page,
+}) => {
+  const { viewport, items } = await openLongChat(page)
+  await composer(page).fill("继续")
+  await composer(page).press("Enter")
+  await expect(page.getByText("A回答中", { exact: true })).toBeVisible()
+  expect(await page.evaluate(() => window.sent[0].messages)).toHaveLength(76)
+  await page.evaluate(() => window.deltas.get("A")!("\n\n长回答".repeat(35)))
+  await expect(
+    viewport.getByText("长回答", { exact: true }).last()
+  ).toBeInViewport()
+  await viewport.hover()
+  await page.mouse.wheel(0, -400)
+  const jump = page.getByRole("button", { name: "Scroll to end" })
+  await expect(jump).toHaveAttribute("data-active", "true")
+  const scrollTop = () => viewport.evaluate((el) => el.scrollTop)
+  const before = await scrollTop()
+  await page.evaluate(() => window.deltas.get("A")!("\n\n另一段".repeat(20)))
+  await expect(viewport.getByText("另一段", { exact: true })).toHaveCount(20)
+  await finish(page, "A")
+  await expect(items.last()).toContainText("已完成")
+  expect(Math.abs((await scrollTop()) - before)).toBeLessThan(3)
+  await jump.click()
+  await expect(
+    viewport.getByText("另一段已完成", { exact: true })
+  ).toBeInViewport()
+  await page.reload()
+  await expect(items).toHaveCount(30)
+  await expect(items.last()).toContainText("已完成")
+})
+
+test("切走再回来编辑更早的问题，仍能看到替换后的消息", async ({ page }) => {
+  const { viewport, items } = await openLongChat(page)
+  await viewport.hover()
+  await page.mouse.wheel(0, -20000)
+  await expect(items).toHaveCount(60)
+  const target = viewport.locator('[data-message-id="history-22"]')
+  await target.hover()
+  await target.getByLabel("编辑", { exact: true }).click()
+  await composer(page).fill("修改历史问题")
+  await select(page, "会话B")
+  await select(page, "会话A")
+  await expect(items).toHaveCount(30)
+  await expect(composer(page)).toHaveValue("修改历史问题")
+  await composer(page).press("Enter")
+  await expect(page.getByText("A回答中", { exact: true })).toBeVisible()
+  await expect(
+    viewport.getByText("修改历史问题", { exact: true })
+  ).toBeVisible()
+  expect(await page.evaluate(() => window.sent[0].messages)).toHaveLength(23)
+  await finish(page, "A")
+  await expect(items.last()).toContainText("已完成")
+})

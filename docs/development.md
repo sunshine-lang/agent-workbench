@@ -42,6 +42,7 @@
 
 ## 模型和上下文
 
+- 打开长对话时，[聊天组件](../components/chat.tsx)先显示最近 30 条消息，向上翻到顶部再补 30 条。浏览器仍保留完整历史。发送时，[服务端](../lib/context-budget.ts)按模型能接收的长度，从新到旧选出能放下的原文，较早的内容会压缩成摘要。
 - [初始设置](../lib/settings.ts)的模型列表为空。用户在[模型设置](../components/settings-dialog.tsx)里添加模型后才能选择。服务端校验 ID 格式，可用性和工具调用能力取决于所选模型。
 - [思考档位](../lib/siliconflow.ts)从低到极高，对应请求中的 `thinking_budget` 为 2,048、4,096、8,192、16,384 token。模型是否支持这些参数由服务商决定。
 - [上下文设置](../lib/models.ts)提供 300K、600K、1M 三档。当前[聊天路由](../app/api/chat/route.ts)会取用户预算和本地估算窗口中的较小值。按现有规则，ID 含 `qwen3` 的模型按 131,072 计算，其他按 128,000 计算。因此把 300K 调到 1M 也不会增大当前路由的裁剪窗口。实际用量以服务商统计为准。
@@ -54,7 +55,8 @@
 | --- | --- |
 | `pnpm dev --hostname 127.0.0.1` | 启动开发服务器，只监听本机地址 |
 | `pnpm typecheck` | 检查 TypeScript 类型 |
-| `pnpm test:sessions` | 用模拟回复测试草稿、附件和后台生成，无需模型密钥 |
+| `pnpm test` | 运行全部测试，包括[历史裁剪和摘要](../tests/context-budget.spec.ts) |
+| `pnpm test:sessions` | 用模拟回复测试草稿、附件、后台生成、代码排版和长对话滚动，无需模型密钥 |
 | `pnpm lint` | 运行 ESLint |
 | `pnpm build` | 生成生产构建 |
 
