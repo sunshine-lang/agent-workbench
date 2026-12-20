@@ -3,6 +3,7 @@ import { expect, test, type Page } from "@playwright/test"
 declare global {
   interface Window {
     replies: Map<string, () => void>
+    deltas: Map<string, (text: string) => void>
     finishReading: () => void
     sent: {
       id: string
@@ -62,6 +63,7 @@ test.beforeEach(async ({ page }) => {
     // Send one real UI stream chunk now and let each test finish it independently.
     window.sent = []
     window.replies = new Map()
+    window.deltas = new Map()
     const original = window.fetch.bind(window)
     window.fetch = async (input, init) => {
       const request = new Request(input, init)
@@ -79,14 +81,19 @@ test.beforeEach(async ({ page }) => {
           emit({ type: "start", messageId: crypto.randomUUID() })
           emit({ type: "text-start", id })
           emit({ type: "text-delta", id, delta: id + "回答中" })
+          window.deltas.set(id, (delta) =>
+            emit({ type: "text-delta", id, delta })
+          )
           window.replies.set(id, () => {
             emit({ type: "text-delta", id, delta: "已完成" })
             emit({ type: "text-end", id })
             emit({ type: "finish" })
             controller.close()
+            window.deltas.delete(id)
             window.replies.delete(id)
           })
           request.signal.addEventListener("abort", () => {
+            window.deltas.delete(id)
             if (window.replies.delete(id))
               controller.error(request.signal.reason)
           })
@@ -253,4 +260,26 @@ test("切换会话时尚未读完的附件只进入原草稿", async ({ page }) 
   await expect(page.getByLabel("移除 delayed.txt")).toBeVisible()
   await expect(page.getByLabel("Send message")).toBeEnabled()
   await expect(composer(page)).toHaveValue("等文件读完")
+})
+
+test("分段返回的代码和表格在生成中、完成后都能正常显示", async ({ page }) => {
+  await composer(page).fill("代码示例")
+  await composer(page).press("Enter")
+  await expect(page.getByText("A回答中", { exact: true })).toBeVisible()
+  await page.evaluate(() => window.deltas.get("A")!("\n\n```js\nconst sum = 1"))
+  const code = page
+    .getByRole("region", { name: "Messages" })
+    .locator('[data-slot="code-block"]')
+  await expect(code).toContainText("const sum = 1")
+  await page.evaluate(() =>
+    window.deltas.get("A")!(" + 2\n```\n\n|结果|\n|---|\n|3|\n\n")
+  )
+  await expect(code).toContainText("const sum = 1 + 2")
+  await expect(page.getByRole("cell", { name: "3" })).toBeVisible()
+  await finish(page, "A")
+  await expect(page.getByText("已完成", { exact: true })).toBeVisible()
+  await expect(code).toHaveCount(1)
+  await expect(code).toContainText("const sum = 1 + 2")
+  await expect(code.getByRole("button", { name: "Copy" })).toBeVisible()
+  await expect(page.getByRole("cell", { name: "3" })).toBeVisible()
 })

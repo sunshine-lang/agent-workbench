@@ -123,51 +123,34 @@ export function Chat({
   } = useChat<ChatUIMessage>({
     id,
     messages: initialMessages,
+    throttle: 50,
     // Resume the conversation automatically once the user has answered the
     // ask_user questionnaire.
     sendAutomaticallyWhen: lastAssistantMessageIsCompleteWithToolCalls,
   })
 
-  const seenWritesRef = React.useRef<Set<string> | null>(null)
-  if (seenWritesRef.current === null) {
-    const initial = new Set<string>()
-    for (const message of initialMessages ?? []) {
-      if (message.role !== "assistant") continue
-      for (const part of message.parts) {
-        if (
-          (part.type === "tool-write_file" || part.type === "tool-edit_file") &&
-          part.state === "output-available"
-        ) {
-          initial.add(part.toolCallId)
-        }
-      }
-    }
-    seenWritesRef.current = initial
-  }
+  const lastMessage = messages.at(-1)
+  const seenWrites = React.useRef(new Set<string>())
 
-  // Detect newly completed write_file/edit_file tool calls and notify the workspace panel.
+  // The SDK appends tool results to the current assistant turn only.
   React.useEffect(() => {
-    const seen = seenWritesRef.current!
+    if (lastMessage?.role !== "assistant") return
     let latestWrittenPath: string | undefined
-    for (const message of messages) {
-      if (message.role !== "assistant") continue
-      for (const part of message.parts) {
-        if (
-          (part.type === "tool-write_file" || part.type === "tool-edit_file") &&
-          part.state === "output-available" &&
-          !("error" in part.output) &&
-          !seen.has(part.toolCallId)
-        ) {
-          seen.add(part.toolCallId)
-          latestWrittenPath = part.output.path
-        }
+    for (const part of lastMessage.parts) {
+      if (
+        (part.type === "tool-write_file" || part.type === "tool-edit_file") &&
+        part.state === "output-available" &&
+        !("error" in part.output) &&
+        !seenWrites.current.has(part.toolCallId)
+      ) {
+        seenWrites.current.add(part.toolCallId)
+        latestWrittenPath = part.output.path
       }
     }
-    if (latestWrittenPath) {
+    if (latestWrittenPath && lastMessage !== initialMessages.at(-1)) {
       onWorkspaceChange?.(latestWrittenPath)
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [messages])
+  }, [lastMessage, initialMessages, onWorkspaceChange])
 
   // Save the user turn and the final answer, never a partial stream or a
   // freshly opened conversation whose messages have not changed.
@@ -187,13 +170,11 @@ export function Chat({
     saveContextBudget(resolvedModel, budget)
   }
 
-  const latestUsage = React.useMemo(() => {
-    for (let i = messages.length - 1; i >= 0; i--) {
-      const usage = messages[i]?.metadata?.usage
-      if (usage) return usage
-    }
-    return undefined
-  }, [messages])
+  const savedUsage = React.useMemo(
+    () => initialMessages.findLast((m) => m.metadata?.usage)?.metadata?.usage,
+    [initialMessages]
+  )
+  const latestUsage = lastMessage?.metadata?.usage ?? savedUsage
 
   const modelLimit = getContextWindow(resolvedModel, models)
 
@@ -207,7 +188,6 @@ export function Chat({
 
   const isBusy = status === "submitted" || status === "streaming"
 
-  const lastMessage = messages.at(-1)
   const pendingQuestion =
     lastMessage?.role === "assistant"
       ? lastMessage.parts.find(
@@ -273,6 +253,12 @@ export function Chat({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [autoCommandPart?.toolCallId])
 
+  const handleEdit = React.useCallback(
+    (messageId: string, text: string) =>
+      draft.update({ input: text, editingMessageId: messageId }),
+    [draft]
+  )
+
   // Keep the SDK subscription alive while rendering only the open conversation.
   if (!active) return null
 
@@ -312,10 +298,10 @@ export function Chat({
                       message={message}
                       isStreaming={isBusy && message.id === lastMessage?.id}
                       onOpenFile={onOpenFile}
-                      canEdit={!isBusy && Boolean(resolvedModel)}
-                      onEdit={(messageId, text) =>
-                        draft.update({ input: text, editingMessageId: messageId })
+                      canEdit={
+                        message.role === "user" && !isBusy && Boolean(resolvedModel)
                       }
+                      onEdit={handleEdit}
                       onRetry={
                         !isBusy && message.id === lastMessage?.id
                           ? () =>

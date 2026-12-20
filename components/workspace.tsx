@@ -408,6 +408,13 @@ export function Workspace() {
   }, [closeWorkspace])
   const [selectedFile, setSelectedFile] = React.useState<string | null>(null)
   const [workspaceRefresh, setWorkspaceRefresh] = React.useState(0)
+  const openFile = React.useCallback((path: string) => {
+    setSelectedFile(path)
+    openWorkspace()
+  }, [openWorkspace])
+  const refreshWorkspace = React.useCallback(() => {
+    setWorkspaceRefresh((n) => n + 1)
+  }, [])
   const [workspaceTree, setWorkspaceTree] = React.useState<WorkspaceTreeNode[]>(
     []
   )
@@ -676,13 +683,8 @@ export function Workspace() {
                       active={session.id === activeId}
                       onMessagesChange={handleMessages}
                       onBusyChange={handleBusy}
-                      onOpenFile={(path) => {
-                        setSelectedFile(path)
-                        openWorkspace()
-                      }}
-                      onWorkspaceChange={() => {
-                        setWorkspaceRefresh((n) => n + 1)
-                      }}
+                      onOpenFile={openFile}
+                      onWorkspaceChange={refreshWorkspace}
                       workspaceFiles={workspaceFiles}
                       draft={session.draft}
                       permissionMode={settings.permissionMode}
@@ -726,7 +728,7 @@ export function Workspace() {
               selectedPath={selectedFile}
               refreshKey={workspaceRefresh}
               onSelectPath={setSelectedFile}
-              onRefresh={() => setWorkspaceRefresh((n) => n + 1)}
+              onRefresh={refreshWorkspace}
               onAttachFile={(filePath) => active?.draft.attach(filePath)}
               onCollapse={closeWorkspace}
             />

@@ -58,7 +58,7 @@ type StepPart = Extract<
   }
 >
 
-export function ChatMessage({
+export const ChatMessage = React.memo(function ChatMessage({
   message,
   isStreaming = false,
   onRetry,
@@ -184,7 +184,13 @@ export function ChatMessage({
       <MessageContent>
         {blocks.map((block, index) => {
           if (!Array.isArray(block)) {
-            return <TextPart key={index} part={block} />
+            return (
+              <TextPart
+                key={index}
+                part={block}
+                streaming={isStreaming && index === blocks.length - 1}
+              />
+            )
           }
 
           const hasFollowingBlock = index < blocks.length - 1
@@ -245,7 +251,7 @@ export function ChatMessage({
       </MessageContent>
     </Message>
   )
-}
+})
 
 function isStepFailed(part: StepPart): boolean {
   if (part.type === "reasoning") return false
