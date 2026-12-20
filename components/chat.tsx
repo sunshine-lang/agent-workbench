@@ -16,6 +16,7 @@ import {
   type ThinkingMode,
 } from "@/lib/models"
 import { type PermissionMode } from "@/lib/permissions"
+import { type SessionDraft } from "@/lib/session-draft"
 import { runWorkspaceCommand } from "@/lib/workspace-command"
 import { formatChatErrorMessage } from "@/lib/chat-errors"
 import { type ChatUIMessage } from "@/tools"
@@ -58,6 +59,14 @@ function shouldConfirmTool(
   return commandApprovalReason(part.input.command, mode) !== null
 }
 
+function modelPreferences(model: string) {
+  return {
+    model,
+    thinkingMode: loadThinkingMode(model),
+    contextBudget: loadContextBudget(model),
+  }
+}
+
 export function Chat({
   models,
   id,
@@ -67,38 +76,41 @@ export function Chat({
   onOpenFile,
   onWorkspaceChange,
   workspaceFiles = [],
-  attachedFiles = [],
-  onAttachedFilesChange,
+  draft,
+  active,
   permissionMode = "assist",
   onPermissionModeChange,
   planMode = false,
   onPlanModeChange,
 }: {
   models: GatewayModel[]
-  id?: string
-  initialMessages?: ChatUIMessage[]
-  onMessagesChange?: (messages: ChatUIMessage[]) => void
-  onBusyChange?: (busy: boolean) => void
+  id: string
+  initialMessages: ChatUIMessage[]
+  onMessagesChange: (id: string, messages: ChatUIMessage[]) => void
+  onBusyChange: (id: string, busy: boolean) => void
   onOpenFile?: (path: string) => void
   onWorkspaceChange?: (writtenPath?: string) => void
   workspaceFiles?: string[]
-  attachedFiles?: string[]
-  onAttachedFilesChange?: (files: string[]) => void
+  draft: SessionDraft
+  active: boolean
   permissionMode?: PermissionMode
   onPermissionModeChange?: (mode: PermissionMode) => void
   planMode?: boolean
   onPlanModeChange?: (plan: boolean) => void
 }) {
   const [model, setModel] = React.useState(models[0]?.id ?? "")
-  const [thinkingMode, setThinkingMode] = React.useState<ThinkingMode>("medium")
-  const [contextBudget, setContextBudget] = React.useState<ContextBudget>(300_000)
+  const resolvedModel = models.some((m) => m.id === model)
+    ? model
+    : (models[0]?.id ?? "")
+  const [preferences, setPreferences] = React.useState(() =>
+    modelPreferences(resolvedModel)
+  )
+  if (preferences.model !== resolvedModel) {
+    setPreferences(modelPreferences(resolvedModel))
+  }
+  const { thinkingMode, contextBudget } = preferences
   const [autoCommand, setAutoCommand] = React.useState<string | null>(null)
   const autoRunIds = React.useRef(new Set<string>())
-  const [composerSeed, setComposerSeed] = React.useState<{
-    key: number
-    text: string
-  } | null>(null)
-  const editingMessageId = React.useRef<string | null>(null)
 
   const {
     messages,
@@ -157,28 +169,21 @@ export function Chat({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [messages])
 
-  // Only save once a reply has finished, not on every streamed token.
+  // Save the user turn and the final answer, never a partial stream or a
+  // freshly opened conversation whose messages have not changed.
   React.useEffect(() => {
-    if (status === "ready" || status === "error") onMessagesChange?.(messages)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [status, messages.length])
-
-  const resolvedModel = models.some((m) => m.id === model)
-    ? model
-    : (models[0]?.id ?? "")
-
-  React.useEffect(() => {
-    setThinkingMode(loadThinkingMode(resolvedModel))
-    setContextBudget(loadContextBudget(resolvedModel))
-  }, [resolvedModel])
+    if (status !== "streaming" && messages !== initialMessages) {
+      onMessagesChange(id, messages)
+    }
+  }, [id, initialMessages, messages, onMessagesChange, status])
 
   function handleThinkingModeChange(mode: ThinkingMode) {
-    setThinkingMode(mode)
+    setPreferences((prev) => ({ ...prev, thinkingMode: mode }))
     saveThinkingMode(resolvedModel, mode)
   }
 
   function handleContextBudgetChange(budget: ContextBudget) {
-    setContextBudget(budget)
+    setPreferences((prev) => ({ ...prev, contextBudget: budget }))
     saveContextBudget(resolvedModel, budget)
   }
 
@@ -201,11 +206,6 @@ export function Chat({
   }
 
   const isBusy = status === "submitted" || status === "streaming"
-
-  React.useEffect(() => {
-    onBusyChange?.(isBusy)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isBusy])
 
   const lastMessage = messages.at(-1)
   const pendingQuestion =
@@ -247,6 +247,11 @@ export function Chat({
       : undefined
     : undefined
 
+  const working = isBusy || Boolean(autoCommandPart) || autoCommand !== null
+  React.useEffect(() => {
+    onBusyChange(id, working)
+  }, [id, working, onBusyChange])
+
   React.useEffect(() => {
     if (!autoCommandPart) return
     const toolCallId = autoCommandPart.toolCallId
@@ -267,6 +272,9 @@ export function Chat({
     // The command id is the trigger. requestBody is read from this render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [autoCommandPart?.toolCallId])
+
+  // Keep the SDK subscription alive while rendering only the open conversation.
+  if (!active) return null
 
   return (
     <div className="mx-auto flex min-h-0 w-full flex-1 flex-col">
@@ -305,10 +313,9 @@ export function Chat({
                       isStreaming={isBusy && message.id === lastMessage?.id}
                       onOpenFile={onOpenFile}
                       canEdit={!isBusy && Boolean(resolvedModel)}
-                      onEdit={(messageId, text) => {
-                        editingMessageId.current = messageId
-                        setComposerSeed({ key: Date.now(), text })
-                      }}
+                      onEdit={(messageId, text) =>
+                        draft.update({ input: text, editingMessageId: messageId })
+                      }
                       onRetry={
                         !isBusy && message.id === lastMessage?.id
                           ? () =>
@@ -434,16 +441,12 @@ export function Chat({
           onPlanModeChange={onPlanModeChange}
           isBusy={isBusy}
           workspaceFiles={workspaceFiles}
-          attachedFiles={attachedFiles}
-          onAttachedFilesChange={onAttachedFilesChange}
+          draft={draft}
           contextUsage={latestUsage}
           contextLimit={contextBudget}
           contextModelLimit={modelLimit}
-          seed={composerSeed}
-          onSubmit={(text, files, localAttachments) => {
+          onSubmit={(text, files, localAttachments, editingId) => {
             if (!resolvedModel) return
-            const editingId = editingMessageId.current
-            editingMessageId.current = null
             const imageFiles = localAttachments
               .filter((att) => att.kind === "image")
               .map((att) => ({

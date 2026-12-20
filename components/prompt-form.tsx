@@ -26,6 +26,7 @@ import {
   PERMISSION_MODES,
   type PermissionMode,
 } from "@/lib/permissions"
+import { type LocalAttachment, type SessionDraft } from "@/lib/session-draft"
 import { type ChatUsageMetadata } from "@/tools"
 import { ContextMeter } from "@/components/context-meter"
 import { ModelSelect } from "@/components/model-select"
@@ -59,15 +60,6 @@ import {
   InputGroupTextarea,
 } from "@/components/ui/input-group"
 import { cn } from "@/lib/utils"
-
-export interface LocalAttachment {
-  id: string
-  name: string
-  mediaType: string
-  size: number
-  kind: "image" | "text"
-  data: string
-}
 
 const MAX_ATTACHMENTS = 5
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024 // 5 MB
@@ -159,12 +151,10 @@ export function PromptForm({
   onPlanModeChange,
   isBusy,
   workspaceFiles = [],
-  attachedFiles = [],
-  onAttachedFilesChange,
+  draft,
   contextUsage,
   contextLimit = 300_000,
   contextModelLimit,
-  seed,
   onSubmit,
   onStop,
 }: {
@@ -181,36 +171,31 @@ export function PromptForm({
   onPlanModeChange?: (plan: boolean) => void
   isBusy: boolean
   workspaceFiles?: string[]
-  attachedFiles?: string[]
-  onAttachedFilesChange?: (files: string[]) => void
+  draft: SessionDraft
   contextUsage?: ChatUsageMetadata
   contextLimit?: number
   contextModelLimit?: number
-  seed?: { key: number; text: string } | null
   onSubmit: (
     text: string,
     workspaceFiles: string[],
-    localAttachments: LocalAttachment[]
+    localAttachments: LocalAttachment[],
+    editingMessageId?: string
   ) => void
   onStop: () => void
 }) {
-  const [input, setInput] = React.useState("")
+  const { input, attachedFiles, localAttachments, editingMessageId, pendingReads } =
+    React.useSyncExternalStore(draft.subscribe, draft.getSnapshot, draft.getSnapshot)
   const [pickerOpen, setPickerOpen] = React.useState(false)
   const [mentionQuery, setMentionQuery] = React.useState<string | null>(null)
   const [activeIndex, setActiveIndex] = React.useState(0)
-  const [localAttachments, setLocalAttachments] = React.useState<
-    LocalAttachment[]
-  >([])
   const [uploadError, setUploadError] = React.useState<string | null>(null)
   const [dragging, setDragging] = React.useState(false)
 
   const textareaRef = React.useRef<HTMLTextAreaElement>(null)
 
   React.useEffect(() => {
-    if (!seed) return
-    setInput(seed.text)
-    textareaRef.current?.focus()
-  }, [seed])
+    if (editingMessageId) textareaRef.current?.focus()
+  }, [editingMessageId])
   const fileInputRef = React.useRef<HTMLInputElement>(null)
   const containerRef = React.useRef<HTMLDivElement>(null)
 
@@ -222,10 +207,6 @@ export function PromptForm({
       filePath.toLowerCase().includes(filterText)
     )
   }, [workspaceFiles, filterText])
-
-  React.useEffect(() => {
-    setActiveIndex(0)
-  }, [filterText, showMenu])
 
   React.useEffect(() => {
     if (!showMenu) return
@@ -247,14 +228,17 @@ export function PromptForm({
     const files = Array.from(fileList)
     if (files.length === 0) return
 
-    const remaining = MAX_ATTACHMENTS - localAttachments.length
+    const current = draft.getSnapshot()
+    const remaining = MAX_ATTACHMENTS - current.localAttachments.length - current.pendingReads
     if (remaining <= 0) {
       setUploadError(`单条消息最多上传 ${MAX_ATTACHMENTS} 个本地附件`)
       return
     }
 
+    const selected = files.slice(0, remaining)
+    draft.update({ pendingReads: current.pendingReads + selected.length })
     const nextItems: LocalAttachment[] = []
-    for (const file of files.slice(0, remaining)) {
+    for (const file of selected) {
       if (file.type.startsWith("image/")) {
         if (file.size > MAX_IMAGE_BYTES) {
           setUploadError(`图片 ${file.name} 超过 5 MB 限制`)
@@ -296,22 +280,23 @@ export function PromptForm({
       }
     }
 
-    if (nextItems.length > 0) {
-      setLocalAttachments((prev) => [...prev, ...nextItems])
-    }
+    // Reading may finish after the user has switched to another session.
+    const latest = draft.getSnapshot()
+    draft.update({
+      pendingReads: latest.pendingReads - selected.length,
+      localAttachments: [...latest.localAttachments, ...nextItems],
+    })
   }
 
   function attachWorkspaceFile(filePath: string) {
-    if (!attachedFiles.includes(filePath)) {
-      onAttachedFilesChange?.([...attachedFiles, filePath])
-    }
+    draft.attach(filePath)
     if (mentionQuery !== null && textareaRef.current) {
       const el = textareaRef.current
       const cursor = el.selectionStart ?? input.length
       const before = input.slice(0, cursor)
       const after = input.slice(cursor)
       const replacedBefore = before.replace(/@[^\s@]*$/, "")
-      setInput(replacedBefore + after)
+      draft.update({ input: replacedBefore + after })
       requestAnimationFrame(() => {
         el.focus()
         el.setSelectionRange(replacedBefore.length, replacedBefore.length)
@@ -322,16 +307,17 @@ export function PromptForm({
   }
 
   function removeWorkspaceFile(filePath: string) {
-    onAttachedFilesChange?.(attachedFiles.filter((f) => f !== filePath))
+    draft.update({ attachedFiles: attachedFiles.filter((f) => f !== filePath) })
   }
 
   function removeLocalAttachment(id: string) {
-    setLocalAttachments((prev) => prev.filter((item) => item.id !== id))
+    draft.update({ localAttachments: localAttachments.filter((item) => item.id !== id) })
   }
 
   function handleChange(event: React.ChangeEvent<HTMLTextAreaElement>) {
     const value = event.target.value
-    setInput(value)
+    draft.update({ input: value })
+    setActiveIndex(0)
     const cursor = event.target.selectionStart ?? value.length
     const before = value.slice(0, cursor)
     const match = before.match(/(?:^|\s)@([^\s@]*)$/)
@@ -360,6 +346,7 @@ export function PromptForm({
 
   const canSend =
     !isBusy &&
+    pendingReads === 0 &&
     model.trim().length > 0 &&
     (input.trim().length > 0 || localAttachments.length > 0)
 
@@ -367,10 +354,8 @@ export function PromptForm({
     event?.preventDefault()
     if (!canSend) return
     const text = input.trim()
-    onSubmit(text, attachedFiles, localAttachments)
-    setInput("")
-    onAttachedFilesChange?.([])
-    setLocalAttachments([])
+    onSubmit(text, attachedFiles, localAttachments, editingMessageId)
+    draft.clear()
     setUploadError(null)
     setPickerOpen(false)
     setMentionQuery(null)
@@ -656,6 +641,7 @@ export function PromptForm({
                   </DropdownMenuItem>
                   <DropdownMenuItem
                     onClick={() => {
+                      setActiveIndex(0)
                       setPickerOpen(true)
                       setMentionQuery(null)
                     }}

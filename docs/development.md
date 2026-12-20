@@ -54,7 +54,10 @@
 | --- | --- |
 | `pnpm dev --hostname 127.0.0.1` | 启动开发服务器，只监听本机地址 |
 | `pnpm typecheck` | 检查 TypeScript 类型 |
+| `pnpm test:sessions` | 用模拟回复测试草稿、附件和后台生成，无需模型密钥 |
 | `pnpm lint` | 运行 ESLint |
 | `pnpm build` | 生成生产构建 |
+
+运行[会话测试](../tests/session-switching.spec.ts)前，先用 `pnpm exec playwright install chromium` 安装测试浏览器。也可以设置环境变量 `PLAYWRIGHT_CHANNEL=chrome` 使用本机 Chrome。测试会临时启动本地服务，请先停掉这个目录里正在运行的开发服务器。
 
 本地对话需要先按[快速开始](../README.md#快速开始)配置密钥。测试文件工具时，请用临时样例，保留仓库自带的 `workspace/README.md`。
