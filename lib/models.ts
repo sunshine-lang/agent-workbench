@@ -1,3 +1,5 @@
+import { savePreference } from "@/lib/settings"
+
 export interface GatewayModel {
   id: string
   name: string
@@ -60,7 +62,7 @@ export function saveContextBudget(modelId: string, budget: ContextBudget) {
     saved = {}
   }
   saved[modelId] = budget
-  localStorage.setItem(CONTEXT_BUDGET_STORAGE_KEY, JSON.stringify(saved))
+  savePreference(CONTEXT_BUDGET_STORAGE_KEY, JSON.stringify(saved))
 }
 
 export type ThinkingMode = "low" | "medium" | "high" | "xhigh"
@@ -98,7 +100,7 @@ export function saveThinkingMode(modelId: string, mode: ThinkingMode) {
     saved = {}
   }
   saved[modelId] = mode
-  localStorage.setItem(THINKING_STORAGE_KEY, JSON.stringify(saved))
+  savePreference(THINKING_STORAGE_KEY, JSON.stringify(saved))
 }
 
 export function isThinkingMode(value: unknown): value is ThinkingMode {

@@ -62,7 +62,17 @@ export function loadSettings(): WorkbenchSettings {
 
 export function saveSettings(settings: WorkbenchSettings) {
   if (typeof window === "undefined") return
-  localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(settings))
+  savePreference(SETTINGS_STORAGE_KEY, JSON.stringify(settings))
+}
+
+// Browser preferences are optional. A full localStorage must not interrupt
+// saving conversation history to IndexedDB.
+export function savePreference(key: string, value: string) {
+  try {
+    localStorage.setItem(key, value)
+  } catch {
+    // The in-memory setting still works for the current tab.
+  }
 }
 
 export function getEffectiveModels(settings: WorkbenchSettings): GatewayModel[] {

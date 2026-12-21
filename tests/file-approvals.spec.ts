@@ -78,7 +78,8 @@ async function prepare(page: Page, actions: Action[], mode = "ask") {
     })
   })
   await page.addInitScript((permissionMode) => {
-    if (localStorage.getItem("chat-sessions-v1")) return
+    if (sessionStorage.getItem("seeded")) return
+    sessionStorage.setItem("seeded", "yes")
     localStorage.setItem(
       "workbench-settings-v1",
       JSON.stringify({
