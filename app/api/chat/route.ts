@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto"
 import {
   convertToModelMessages,
   createUIMessageStreamResponse,
@@ -30,6 +31,9 @@ import { getTools, type ChatUIMessage } from "@/tools"
 export const maxDuration = 120
 
 const MAX_OUTPUT_TOKENS = 16384
+
+// The SDK signs the exact tool name, call ID and inputs on this local server.
+const approvalSecret = randomBytes(32)
 
 // This endpoint is public and spends SiliconFlow (and Tavily, when search runs)
 // credits on every request. See the README before exposing it beyond this machine.
@@ -144,6 +148,14 @@ export async function POST(req: Request) {
       summarySection,
     messages: await convertToModelMessages(fitted.messages),
     tools,
+    toolApproval: ({ toolCall }) =>
+      permissionMode === "ask" &&
+      ["write_file", "edit_file", "delete_file"].includes(toolCall.toolName)
+        ? "user-approval"
+        : undefined,
+    experimental_toolApprovalSecret: approvalSecret,
+    // Approved edits in the same step may target the same file.
+    toolCallConcurrency: permissionMode === "ask" ? 1 : undefined,
     stopWhen: isStepCount(8),
     maxOutputTokens: MAX_OUTPUT_TOKENS,
     abortSignal: req.signal,
@@ -164,6 +176,8 @@ export async function POST(req: Request) {
       sendSources: true,
       // The AI SDK does not time reasoning, so time each block here, and report token usage.
       messageMetadata: ({ part }) => {
+        if (part.type === "start") return { permissionMode }
+
         if (part.type === "reasoning-start") {
           reasoningStarts.set(part.id, {
             index: reasoningCount++,

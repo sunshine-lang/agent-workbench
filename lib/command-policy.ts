@@ -77,7 +77,7 @@ function usesNetwork(text: string, tokens: string[]) {
 
 /**
  * Why this command must stop for confirmation.
- * "ask" stops for any network use or anything outside the workspace.
+ * "ask" requires confirmation even for local commands, which can change files.
  * "assist" stops only for risky actions.
  * Null means it can run on its own.
  */
@@ -102,8 +102,10 @@ export function commandApprovalReason(
     if (PRIVILEGE_BINS.has(binName(tokens[i]))) return "这条命令需要更高权限"
   }
 
-  if (gate === "ask" && usesNetwork(text, tokens)) {
-    return "这条命令会使用网络"
+  if (gate === "ask") {
+    return usesNetwork(text, tokens)
+      ? "这条命令会使用网络"
+      : "命令可能改动文件，请确认后执行"
   }
 
   return null

@@ -2,7 +2,10 @@
 
 import * as React from "react"
 import { useChat } from "@ai-sdk/react"
-import { lastAssistantMessageIsCompleteWithToolCalls } from "ai"
+import {
+  lastAssistantMessageIsCompleteWithApprovalResponses,
+  lastAssistantMessageIsCompleteWithToolCalls,
+} from "ai"
 
 import { commandApprovalReason } from "@/lib/command-policy"
 import {
@@ -50,17 +53,6 @@ import {
 import { Trace, TraceIcon, TraceLine, TraceTitle } from "@/components/ui/trace"
 
 const HISTORY_PAGE_SIZE = 30
-
-function shouldConfirmTool(
-  part: PendingApprovalPart,
-  mode: PermissionMode
-) {
-  if (mode === "full") return false
-  if (part.state !== "input-available") return false
-  if (part.type === "tool-web_search") return mode === "ask"
-  if (part.type !== "tool-run_command") return false
-  return commandApprovalReason(part.input.command, mode) !== null
-}
 
 function modelPreferences(model: string) {
   return {
@@ -123,13 +115,14 @@ export function Chat({
     stop,
     error,
     addToolOutput,
+    addToolApprovalResponse,
   } = useChat<ChatUIMessage>({
     id,
     messages: initialMessages,
     throttle: 50,
-    // Resume the conversation automatically once the user has answered the
-    // ask_user questionnaire.
-    sendAutomaticallyWhen: lastAssistantMessageIsCompleteWithToolCalls,
+    sendAutomaticallyWhen: (state) =>
+      lastAssistantMessageIsCompleteWithApprovalResponses(state) ||
+      lastAssistantMessageIsCompleteWithToolCalls(state),
   })
 
   const lastMessage = messages.at(-1)
@@ -148,20 +141,23 @@ export function Chat({
   // The SDK appends tool results to the current assistant turn only.
   React.useEffect(() => {
     if (lastMessage?.role !== "assistant") return
-    let latestWrittenPath: string | undefined
+    let changedPath: string | undefined
     for (const part of lastMessage.parts) {
       if (
-        (part.type === "tool-write_file" || part.type === "tool-edit_file") &&
-        part.state === "output-available" &&
-        !("error" in part.output) &&
-        !seenWrites.current.has(part.toolCallId)
-      ) {
-        seenWrites.current.add(part.toolCallId)
-        latestWrittenPath = part.output.path
-      }
+        (part.type !== "tool-write_file" &&
+          part.type !== "tool-edit_file" &&
+          part.type !== "tool-delete_file") ||
+        part.state !== "output-available" ||
+        "error" in part.output ||
+        seenWrites.current.has(part.toolCallId)
+      ) continue
+
+      seenWrites.current.add(part.toolCallId)
+      if ("path" in part.output) changedPath = part.output.path
+      if ("deleted" in part.output) changedPath = part.output.deleted
     }
-    if (latestWrittenPath && lastMessage !== initialMessages.at(-1)) {
-      onWorkspaceChange?.(latestWrittenPath)
+    if (changedPath && lastMessage !== initialMessages.at(-1)) {
+      onWorkspaceChange?.(changedPath)
     }
   }, [lastMessage, initialMessages, onWorkspaceChange])
 
@@ -201,12 +197,17 @@ export function Chat({
 
   const isBusy = status === "submitted" || status === "streaming"
 
+  // Changing another session's settings must not approve this turn's tools.
+  const turnMode =
+    lastMessage?.metadata?.permissionMode === "ask" ? "ask" : permissionMode
+  const continuation = { ...requestBody, permissionMode: turnMode }
+
   const pendingQuestion =
     lastMessage?.role === "assistant"
       ? lastMessage.parts.find(
           (part): part is Extract<typeof part, { type: "tool-ask_user" }> =>
             part.type === "tool-ask_user" &&
-            (part.state === "input-streaming" ||
+            ((isBusy && part.state === "input-streaming") ||
               part.state === "input-available")
         )
       : undefined
@@ -215,30 +216,26 @@ export function Chat({
     lastMessage?.role === "assistant"
       ? lastMessage.parts.find(
           (part): part is PendingApprovalPart =>
-            (part.type === "tool-delete_file" ||
-              part.type === "tool-run_command" ||
-              part.type === "tool-write_file" ||
+            ((part.type === "tool-write_file" ||
               part.type === "tool-edit_file" ||
-              part.type === "tool-web_search") &&
-            (part.state === "input-streaming" ||
+              part.type === "tool-delete_file") &&
+              part.state === "approval-requested" &&
+              !part.approval.isAutomatic) ||
+            ((part.type === "tool-run_command" ||
+              (part.type === "tool-web_search" && turnMode === "ask")) &&
               part.state === "input-available")
         )
       : undefined
 
-  const commandGate = permissionMode === "ask" ? "ask" : "assist"
   const autoCommandPart =
     pendingTool?.type === "tool-run_command" &&
-    pendingTool.state === "input-available" &&
-    (permissionMode === "full" ||
-      !commandApprovalReason(pendingTool.input.command, commandGate))
+    (turnMode === "full" ||
+      !commandApprovalReason(pendingTool.input.command, turnMode))
       ? pendingTool
       : undefined
 
-  const pendingApproval = pendingTool
-    ? shouldConfirmTool(pendingTool, permissionMode)
-      ? pendingTool
-      : undefined
-    : undefined
+  const pendingApproval = autoCommandPart ? undefined : pendingTool
+  const waiting = Boolean(pendingApproval || pendingQuestion)
 
   const working = isBusy || Boolean(autoCommandPart) || autoCommand !== null
   React.useEffect(() => {
@@ -252,17 +249,17 @@ export function Chat({
     autoRunIds.current.add(toolCallId)
     const command = autoCommandPart.input.command
     setAutoCommand(command)
-    void runWorkspaceCommand(command, { mode: permissionMode }).then((output) => {
+    void runWorkspaceCommand(command, { mode: turnMode }).then((output) => {
       setAutoCommand((current) => (current === command ? null : current))
       onWorkspaceChange?.()
       addToolOutput({
         tool: "run_command",
         toolCallId,
         output,
-        options: { body: requestBody },
+        options: { body: continuation },
       })
     })
-    // The command id is the trigger. requestBody is read from this render.
+    // The command id is the trigger. Use this render’s settings when continuing.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [autoCommandPart?.toolCallId])
 
@@ -327,11 +324,12 @@ export function Chat({
                       canEdit={
                         message.role === "user" &&
                         !isBusy &&
+                        !waiting &&
                         Boolean(resolvedModel)
                       }
                       onEdit={handleEdit}
                       onRetry={
-                        !isBusy && message.id === lastMessage?.id
+                        !isBusy && !waiting && message.id === lastMessage?.id
                           ? () =>
                               regenerate({
                                 messageId: message.id,
@@ -367,55 +365,7 @@ export function Chat({
                       tool: "ask_user",
                       toolCallId,
                       output: answer,
-                      options: { body: requestBody },
-                    })
-                  }
-                />
-              )}
-              {!pendingQuestion && pendingApproval && (
-                <ApprovalCard
-                  part={pendingApproval}
-                  onWorkspaceMutated={(writtenPath) =>
-                    onWorkspaceChange?.(writtenPath)
-                  }
-                  onResolveDelete={(toolCallId, output) =>
-                    addToolOutput({
-                      tool: "delete_file",
-                      toolCallId,
-                      output,
-                      options: { body: requestBody },
-                    })
-                  }
-                  onResolveCommand={(toolCallId, output) =>
-                    addToolOutput({
-                      tool: "run_command",
-                      toolCallId,
-                      output,
-                      options: { body: requestBody },
-                    })
-                  }
-                  onResolveWrite={(toolCallId, output) =>
-                    addToolOutput({
-                      tool: "write_file",
-                      toolCallId,
-                      output,
-                      options: { body: requestBody },
-                    })
-                  }
-                  onResolveEdit={(toolCallId, output) =>
-                    addToolOutput({
-                      tool: "edit_file",
-                      toolCallId,
-                      output,
-                      options: { body: requestBody },
-                    })
-                  }
-                  onResolveSearch={(toolCallId, output) =>
-                    addToolOutput({
-                      tool: "web_search",
-                      toolCallId,
-                      output,
-                      options: { body: requestBody },
+                      options: { body: continuation },
                     })
                   }
                 />
@@ -427,6 +377,37 @@ export function Chat({
       )}
 
       <div className="mx-auto flex w-full max-w-2xl flex-col gap-2 px-6 pb-6">
+        {!isBusy && !pendingQuestion && pendingApproval && (
+          <ApprovalCard
+            key={pendingApproval.toolCallId}
+            part={pendingApproval}
+            onFileDecision={(id, approved) =>
+              addToolApprovalResponse({
+                id,
+                approved,
+                reason: approved ? undefined : "用户已拒绝，请勿重试此操作。",
+                options: { body: continuation },
+              })
+            }
+            onWorkspaceMutated={() => onWorkspaceChange?.()}
+            onResolveCommand={(toolCallId, output) =>
+              addToolOutput({
+                tool: "run_command",
+                toolCallId,
+                output,
+                options: { body: continuation },
+              })
+            }
+            onResolveSearch={(toolCallId, output) =>
+              addToolOutput({
+                tool: "web_search",
+                toolCallId,
+                output,
+                options: { body: continuation },
+              })
+            }
+          />
+        )}
         {autoCommand && (
           <p className="text-muted-foreground px-1 text-xs">
             正在运行：
@@ -454,6 +435,7 @@ export function Chat({
           planMode={planMode}
           onPlanModeChange={onPlanModeChange}
           isBusy={isBusy}
+          waitingForDecision={waiting}
           workspaceFiles={workspaceFiles}
           draft={draft}
           contextUsage={latestUsage}

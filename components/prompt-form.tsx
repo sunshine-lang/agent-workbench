@@ -150,6 +150,7 @@ export function PromptForm({
   planMode = false,
   onPlanModeChange,
   isBusy,
+  waitingForDecision = false,
   workspaceFiles = [],
   draft,
   contextUsage,
@@ -170,6 +171,7 @@ export function PromptForm({
   planMode?: boolean
   onPlanModeChange?: (plan: boolean) => void
   isBusy: boolean
+  waitingForDecision?: boolean
   workspaceFiles?: string[]
   draft: SessionDraft
   contextUsage?: ChatUsageMetadata
@@ -346,6 +348,7 @@ export function PromptForm({
 
   const canSend =
     !isBusy &&
+    !waitingForDecision &&
     pendingReads === 0 &&
     model.trim().length > 0 &&
     (input.trim().length > 0 || localAttachments.length > 0)
@@ -775,6 +778,7 @@ export function PromptForm({
                   size="icon-sm"
                   variant="default"
                   aria-label="Send message"
+                  title={waitingForDecision ? "请先处理上方的请求" : undefined}
                   className="ml-0.5 rounded-full"
                   disabled={!canSend}
                 >

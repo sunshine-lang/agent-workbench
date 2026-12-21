@@ -54,6 +54,18 @@ export function Tool({
     )
   }
 
+  if (state === "approval-requested" || state === "approval-responded") {
+    return (
+      <TraceLine>
+        <TraceIcon>{icon}</TraceIcon>
+        <TraceTitle>{title}</TraceTitle>
+        <TraceDescription>
+          {state === "approval-requested" ? "等待确认" : "已提交决定"}
+        </TraceDescription>
+      </TraceLine>
+    )
+  }
+
   const settled = state === "output-available" || state === "output-error"
   if (!settled) {
     return (

@@ -11,8 +11,9 @@
 1. [输入框](../components/prompt-form.tsx)收集消息和附件。[聊天组件](../components/chat.tsx)把当前会话、模型、权限、计划模式和预算发给 `POST /api/chat`。
 2. [聊天路由](../app/api/chat/route.ts)检查模型 ID 的格式，按[工具注册表](../tools/index.ts)选择可用工具，校验消息，把本轮引用的文本加入系统提示。开启计划模式时，模型拿不到 `edit_file`。
 3. [上下文处理](../lib/context-budget.ts)按预算保留最近的消息，从更早的消息中摘取文本和工具信息作为摘要。路由调用 [SiliconFlow 客户端](../lib/siliconflow.ts)，开始流式生成。
-4. [`edit_file` 的实现](../tools/workspace.ts)接收相对路径和一组 `oldText`、`newText`。[文件模块](../lib/workspace-fs.ts)检查路径，按顺序替换文本，保存改动前的内容并写回文件。[差异计算](../lib/diff.ts)给出增删行。
-5. [消息组件](../components/chat-message.tsx)识别 `tool-edit_file`。[文件变更行](../components/parts/file-change-row.tsx)显示文件名和增删行数。点击文件名后，[工作台](../components/workspace.tsx)打开[工作区面板](../components/workspace-panel.tsx)，通过[文件接口](../app/api/workspace/route.ts)读取内容和上一个版本。
+4. 选择「请求批准」时，聊天路由通过 AI SDK 的 `toolApproval` 暂停文件操作。[审批卡片](../components/approval-card.tsx)展示本次改动，聊天组件用 `addToolApprovalResponse` 提交决定。拒绝的操作不会执行。
+5. [`edit_file` 的实现](../tools/workspace.ts)接收相对路径和一组 `oldText`、`newText`。[文件模块](../lib/workspace-fs.ts)检查路径，按顺序替换文本，保存改动前的内容并写回文件。[差异计算](../lib/diff.ts)给出增删行。
+6. [消息组件](../components/chat-message.tsx)识别 `tool-edit_file`。[文件变更行](../components/parts/file-change-row.tsx)显示文件名和增删行数。点击文件名后，[工作台](../components/workspace.tsx)打开[工作区面板](../components/workspace-panel.tsx)，通过[文件接口](../app/api/workspace/route.ts)读取内容和上一个版本。
 
 ## 添加工具
 
@@ -27,7 +28,7 @@
 | 3. 展示 | [`components/parts/`](../components/parts/) 和 [`components/chat-message.tsx`](../components/chat-message.tsx) | 参照 `tool-github_repo`，在 `StepPart`、`isStepPart` 和 `renderStepPart` 三处接入 `tool-<name>`，处理等待、成功和错误状态 |
 | 4. 验证 | [项目脚本](../package.json)和浏览器 | 运行 `pnpm typecheck`、`pnpm lint`。用正常输入和无效输入分别试一次，再开计划模式确认工具是否按预期可用 |
 
-工具消息的类型从定义推断。需要在界面里回答或批准的工具，还要在[聊天组件](../components/chat.tsx)中接收输入并通过 `addToolOutput` 传回结果。使用新工具的约定可以写进系统提示，读写范围和审批规则要在执行代码里检查。
+工具消息的类型从定义推断。客户端执行的工具用 `addToolOutput` 传回结果。服务端文件工具由 [AI SDK 审批流程](https://ai-sdk.dev/docs/ai-sdk-ui/chatbot-tool-usage)恢复执行，浏览器只提交决定。审批签名密钥在本地服务启动时生成，服务重启后旧审批会失效，需要重新发起请求。使用新工具的约定可以写进系统提示，读写范围和审批规则要在执行代码里检查。
 
 ## 内置工具
 
@@ -55,7 +56,7 @@
 | --- | --- |
 | `pnpm dev --hostname 127.0.0.1` | 启动开发服务器，只监听本机地址 |
 | `pnpm typecheck` | 检查 TypeScript 类型 |
-| `pnpm test` | 运行全部测试，包括[历史裁剪和摘要](../tests/context-budget.spec.ts) |
+| `pnpm test` | 运行全部测试，包括[历史裁剪和摘要](../tests/context-budget.spec.ts)及[文件审批](../tests/file-approvals.spec.ts) |
 | `pnpm test:sessions` | 用模拟回复测试草稿、附件、后台生成、代码排版和长对话滚动，无需模型密钥 |
 | `pnpm lint` | 运行 ESLint |
 | `pnpm build` | 生成生产构建 |
