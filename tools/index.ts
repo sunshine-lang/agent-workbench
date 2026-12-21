@@ -53,6 +53,8 @@ export type ChatUIMessage = UIMessage<
   {
     // Keep an outstanding approval tied to the turn that requested it.
     permissionMode?: PermissionMode
+    // Change IDs already restored from the file summary in this reply.
+    undoneIds?: string[]
     // Milliseconds per reasoning part, keyed by its index in the message.
     reasoningDurations?: Record<number, number>
     // Latest step token usage for the context window meter.

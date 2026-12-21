@@ -14,10 +14,9 @@ import { GithubRepoPart } from "@/components/parts/github-repo-part"
 import { ReasoningPart } from "@/components/parts/reasoning-part"
 import {
   ChangedFiles,
-  FileChangeRow,
-  fileChangeFromPart,
-  fileChangesFromParts,
+  type OnUndone,
 } from "@/components/parts/file-change-row"
+import { collectFileChanges } from "@/lib/file-changes"
 import { SourcesPart } from "@/components/parts/sources-part"
 import { TextPart } from "@/components/parts/text-part"
 import { WebSearchPart } from "@/components/parts/web-search-part"
@@ -62,6 +61,7 @@ export const ChatMessage = React.memo(function ChatMessage({
   message,
   isStreaming = false,
   onRetry,
+  onUndone,
   onOpenFile,
   onEdit,
   canEdit = false,
@@ -69,6 +69,7 @@ export const ChatMessage = React.memo(function ChatMessage({
   message: ChatUIMessage
   isStreaming?: boolean
   onRetry?: () => void
+  onUndone?: OnUndone
   onOpenFile?: (path: string) => void
   onEdit?: (messageId: string, text: string) => void
   canEdit?: boolean
@@ -83,7 +84,11 @@ export const ChatMessage = React.memo(function ChatMessage({
     )
   }
 
-  const blocks = groupParts(message.parts)
+  const parts = mergeTextParts(message.parts)
+  const { remaining, files } = isStreaming
+    ? { remaining: parts, files: [] }
+    : collectFileChanges(parts, message.metadata?.undoneIds)
+  const blocks = groupParts(remaining)
   const reasoningParts = message.parts.filter(
     (part) => part.type === "reasoning"
   )
@@ -91,21 +96,7 @@ export const ChatMessage = React.memo(function ChatMessage({
     .flatMap((block) => (Array.isArray(block) ? [] : block.text))
     .join("\n\n")
 
-  const shownInPlace = new Set<string>()
-
-  function renderStepPart(part: StepPart, partIndex: number, alone: boolean) {
-    const change = alone ? fileChangeFromPart(part) : null
-    if (change && "toolCallId" in part) {
-      shownInPlace.add(part.toolCallId)
-      return (
-        <FileChangeRow
-          key={part.toolCallId}
-          file={change}
-          onOpenFile={onOpenFile}
-        />
-      )
-    }
-
+  function renderStepPart(part: StepPart, partIndex: number) {
     switch (part.type) {
       case "reasoning":
         return (
@@ -221,33 +212,20 @@ export const ChatMessage = React.memo(function ChatMessage({
                 running={blockRunning}
                 totalReasoningMs={totalReasoningMs}
               >
-                {block.map((part, partIndex) =>
-                  renderStepPart(part, partIndex, false)
-                )}
+                {block.map(renderStepPart)}
               </ChainOfThought>
             )
           }
 
           return (
-            <Trace key={index}>
-              {block.map((part, partIndex) =>
-                renderStepPart(part, partIndex, true)
-              )}
-            </Trace>
+            <Trace key={index}>{block.map(renderStepPart)}</Trace>
           )
         })}
-        {!isStreaming && (
+        {files.length > 0 && (
           <ChangedFiles
-            files={fileChangesFromParts(message.parts).filter((file) => {
-              const latest = message.parts.findLast(
-                (part) => fileChangeFromPart(part)?.path === file.path
-              )
-              return !(
-                latest &&
-                "toolCallId" in latest &&
-                shownInPlace.has(latest.toolCallId)
-              )
-            })}
+            messageId={message.id}
+            files={files}
+            onUndone={onUndone}
             onOpenFile={onOpenFile}
           />
         )}
@@ -376,7 +354,7 @@ function UserMessage({
 }
 
 function groupParts(parts: ChatMessagePart[]) {
-  return mergeTextParts(parts).reduce<(TextMessagePart | StepPart[])[]>(
+  return parts.reduce<(TextMessagePart | StepPart[])[]>(
     (blocks, part) => {
       if (part.type === "text") {
         if (part.text.trim()) {

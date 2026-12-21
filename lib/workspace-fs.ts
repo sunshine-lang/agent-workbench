@@ -2,24 +2,16 @@ import { promises as fs } from "node:fs"
 import path from "node:path"
 
 import { compactDiffLines, computeLineDiff, type DiffLine } from "@/lib/diff"
+import {
+  forgetChanges,
+  latestChange,
+  MAX_FILE_BYTES,
+  mutateWorkspace,
+  recordChange,
+} from "@/lib/workspace-undo"
 
 export const WORKSPACE_ROOT = path.resolve(process.cwd(), "workspace")
-const MAX_FILE_BYTES = 512 * 1024 // 512 KB
 const IGNORED_NAMES = new Set([".DS_Store", "node_modules", ".git"])
-
-interface FileSnapshot {
-  previousContent: string
-  added: number
-  removed: number
-}
-
-// Persist pre-edit snapshots on globalThis so they survive Next.js dev HMR.
-const globalForSnapshots = globalThis as unknown as {
-  __workspaceSnapshotsV2?: Map<string, FileSnapshot>
-}
-const snapshots =
-  globalForSnapshots.__workspaceSnapshotsV2 ??
-  (globalForSnapshots.__workspaceSnapshotsV2 = new Map<string, FileSnapshot>())
 
 export interface WorkspaceTreeNode {
   name: string
@@ -74,10 +66,7 @@ export function resolveSafePath(relPath = ""): {
   const absPath = path.resolve(WORKSPACE_ROOT, cleaned || ".")
   const relative = path.relative(WORKSPACE_ROOT, absPath)
 
-  if (
-    relative.startsWith("..") ||
-    path.isAbsolute(relative)
-  ) {
+  if (relative.startsWith("..") || path.isAbsolute(relative)) {
     throw new Error(`Invalid path "${relPath}": must stay inside workspace/.`)
   }
 
@@ -87,13 +76,25 @@ export function resolveSafePath(relPath = ""): {
   }
 }
 
+// Files under workspace/ belong to the running app. Tracing these dynamic
+// paths at build time would package local files as server dependencies.
+function workspaceBytes(file: string) {
+  return fs.readFile(/*turbopackIgnore: true*/ file)
+}
+
+function workspaceStat(file: string) {
+  return fs.stat(/*turbopackIgnore: true*/ file)
+}
+
 async function readTree(
   dirAbs: string,
   dirRel: string,
   depth = 0
 ): Promise<WorkspaceTreeNode[]> {
   if (depth > 8) return []
-  const entries = await fs.readdir(dirAbs, { withFileTypes: true })
+  const entries = await fs.readdir(/*turbopackIgnore: true*/ dirAbs, {
+    withFileTypes: true,
+  })
   const nodes: WorkspaceTreeNode[] = []
 
   for (const entry of entries) {
@@ -110,8 +111,9 @@ async function readTree(
         children,
       })
     } else if (entry.isFile()) {
-      const stat = await fs.stat(childAbs)
-      const snap = snapshots.get(childRel)
+      const stat = await workspaceStat(childAbs)
+      const change = latestChange(childRel)
+      const snap = change?.before && change.after ? change : undefined
       nodes.push({
         name: entry.name,
         path: childRel,
@@ -135,7 +137,7 @@ export async function getWorkspaceTree(
 ): Promise<WorkspaceTreeNode[]> {
   await ensureWorkspace()
   const { absPath, relPath } = resolveSafePath(subpath)
-  const stat = await fs.stat(absPath)
+  const stat = await workspaceStat(absPath)
   if (!stat.isDirectory()) {
     throw new Error(`"${subpath || "."}" is not a directory.`)
   }
@@ -172,7 +174,7 @@ export async function readWorkspaceFile(relPath: string): Promise<{
   if (!normalized) {
     throw new Error("File path is required.")
   }
-  const stat = await fs.stat(absPath)
+  const stat = await workspaceStat(absPath)
   if (!stat.isFile()) {
     throw new Error(`"${normalized}" is not a file.`)
   }
@@ -181,8 +183,9 @@ export async function readWorkspaceFile(relPath: string): Promise<{
       `File "${normalized}" is too large (${stat.size} bytes, limit ${MAX_FILE_BYTES}).`
     )
   }
-  const content = await fs.readFile(absPath, "utf8")
-  const snap = snapshots.get(normalized)
+  const bytes = await workspaceBytes(absPath)
+  const content = bytes.toString("utf8")
+  const snap = latestChange(normalized)
   return {
     path: normalized,
     content,
@@ -190,13 +193,17 @@ export async function readWorkspaceFile(relPath: string): Promise<{
     lines: content === "" ? 0 : content.split("\n").length,
     updatedAt: stat.mtimeMs,
     previousContent:
-      snap !== undefined && snap.previousContent !== content
-        ? snap.previousContent
+      snap?.after?.equals(bytes) && snap.before !== null
+        ? snap.before.toString("utf8")
         : null,
   }
 }
 
-export async function writeWorkspaceFile(
+export function writeWorkspaceFile(relPath: string, content: string) {
+  return mutateWorkspace(() => writeFile(relPath, content))
+}
+
+async function writeFile(
   relPath: string,
   content: string
 ): Promise<{
@@ -207,6 +214,7 @@ export async function writeWorkspaceFile(
   added: number
   removed: number
   diff: DiffLine[]
+  undoId?: string
 }> {
   await ensureWorkspace()
   const { absPath, relPath: normalized } = resolveSafePath(relPath)
@@ -220,15 +228,13 @@ export async function writeWorkspaceFile(
     )
   }
 
-  let existed = false
-  let previousContent = ""
+  let before: Buffer | null = null
   try {
-    const stat = await fs.stat(absPath)
+    const stat = await workspaceStat(absPath)
     if (stat.isDirectory()) {
       throw new Error(`"${normalized}" is a directory.`)
     }
-    existed = true
-    previousContent = await fs.readFile(absPath, "utf8")
+    before = await workspaceBytes(absPath)
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
       throw err
@@ -239,30 +245,37 @@ export async function writeWorkspaceFile(
   await fs.writeFile(absPath, content, "utf8")
 
   const lineCount = content === "" ? 0 : content.split("\n").length
-  const fullDiff = existed
-    ? computeLineDiff(previousContent, content)
+  const fullDiff = before
+    ? computeLineDiff(before.toString("utf8"), content)
     : { lines: [], added: lineCount, removed: 0 }
 
-  if (existed && previousContent !== content) {
-    snapshots.set(normalized, {
-      previousContent,
-      added: fullDiff.added,
-      removed: fullDiff.removed,
-    })
-  }
+  const undoId = recordChange(
+    normalized,
+    before,
+    Buffer.from(content),
+    fullDiff
+  )
 
   return {
+    undoId,
     path: normalized,
     size: byteSize,
     lines: lineCount,
-    action: existed ? "updated" : "created",
+    action: before ? "updated" : "created",
     added: fullDiff.added,
     removed: fullDiff.removed,
-    diff: existed ? compactDiffLines(fullDiff.lines, 3, 120) : [],
+    diff: before ? compactDiffLines(fullDiff.lines, 3, 120) : [],
   }
 }
 
-export async function editWorkspaceFile(
+export function editWorkspaceFile(
+  relPath: string,
+  edits: Array<{ oldText: string; newText: string }>
+) {
+  return mutateWorkspace(() => editFile(relPath, edits))
+}
+
+async function editFile(
   relPath: string,
   edits: Array<{ oldText: string; newText: string }>
 ): Promise<{
@@ -273,6 +286,7 @@ export async function editWorkspaceFile(
   added: number
   removed: number
   diff: DiffLine[]
+  undoId?: string
 }> {
   await ensureWorkspace()
   const { absPath, relPath: normalized } = resolveSafePath(relPath)
@@ -283,12 +297,13 @@ export async function editWorkspaceFile(
     throw new Error("At least one edit is required.")
   }
 
-  const stat = await fs.stat(absPath)
+  const stat = await workspaceStat(absPath)
   if (!stat.isFile()) {
     throw new Error(`"${normalized}" is not a file.`)
   }
 
-  const previousContent = await fs.readFile(absPath, "utf8")
+  const before = await workspaceBytes(absPath)
+  const previousContent = before.toString("utf8")
   const hasCrlf = previousContent.includes("\r\n")
   let nextContent = previousContent.replace(/\r\n/g, "\n")
 
@@ -308,7 +323,9 @@ export async function editWorkspaceFile(
       nextContent.slice(idx + oldNorm.length)
   }
 
-  const finalContent = hasCrlf ? nextContent.replace(/\n/g, "\r\n") : nextContent
+  const finalContent = hasCrlf
+    ? nextContent.replace(/\n/g, "\r\n")
+    : nextContent
   const byteSize = Buffer.byteLength(finalContent, "utf8")
   if (byteSize > MAX_FILE_BYTES) {
     throw new Error(
@@ -321,15 +338,15 @@ export async function editWorkspaceFile(
   const lineCount = finalContent === "" ? 0 : finalContent.split("\n").length
   const fullDiff = computeLineDiff(previousContent, finalContent)
 
-  if (previousContent !== finalContent) {
-    snapshots.set(normalized, {
-      previousContent,
-      added: fullDiff.added,
-      removed: fullDiff.removed,
-    })
-  }
+  const undoId = recordChange(
+    normalized,
+    before,
+    Buffer.from(finalContent),
+    fullDiff
+  )
 
   return {
+    undoId,
     path: normalized,
     size: byteSize,
     lines: lineCount,
@@ -340,30 +357,25 @@ export async function editWorkspaceFile(
   }
 }
 
-export async function revertWorkspaceFile(relPath: string): Promise<{
-  path: string
-  reverted: boolean
-}> {
-  await ensureWorkspace()
-  const { absPath, relPath: normalized } = resolveSafePath(relPath)
-  if (!normalized) {
-    throw new Error("File path is required.")
-  }
-  const snap = snapshots.get(normalized)
-  if (snap === undefined) {
-    throw new Error(`No previous version recorded for "${normalized}".`)
-  }
-  await fs.writeFile(absPath, snap.previousContent, "utf8")
-  snapshots.delete(normalized)
-  return { path: normalized, reverted: true }
-}
+export function deleteWorkspaceFile(relPath: string) {
+  return mutateWorkspace(async () => {
+    await ensureWorkspace()
+    const { absPath, relPath: normalized } = resolveSafePath(relPath)
+    if (!normalized) throw new Error("Cannot delete workspace root.")
 
-export async function deleteWorkspaceFile(relPath: string): Promise<void> {
-  await ensureWorkspace()
-  const { absPath, relPath: normalized } = resolveSafePath(relPath)
-  if (!normalized) {
-    throw new Error("Cannot delete workspace root.")
-  }
-  await fs.rm(absPath, { recursive: true, force: false })
-  snapshots.delete(normalized)
+    const stat = await fs.lstat(/*turbopackIgnore: true*/ absPath)
+    const before =
+      stat.isFile() && stat.size <= MAX_FILE_BYTES
+        ? await workspaceBytes(absPath)
+        : null
+    await fs.rm(absPath, { recursive: stat.isDirectory(), force: false })
+    if (before === null) {
+      forgetChanges(normalized)
+      return { deleted: normalized }
+    }
+    return {
+      deleted: normalized,
+      undoId: recordChange(normalized, before, null),
+    }
+  })
 }

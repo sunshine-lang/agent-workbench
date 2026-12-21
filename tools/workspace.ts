@@ -1,4 +1,6 @@
 import { tool } from "ai"
+import type { z } from "zod"
+
 import { toolSchemas } from "./tool-schemas"
 
 import {
@@ -50,12 +52,33 @@ export const readFileTool = tool({
   },
 })
 
+type FileOutput = z.output<
+  (typeof toolSchemas)["write_file" | "edit_file" | "delete_file"]["outputSchema"]
+>
+
+// Only the workbench needs rollback IDs. Use the SDK's model projection both
+// during automatic tool steps and when replaying a saved conversation.
+function fileOutputForModel(undone?: ReadonlySet<string>) {
+  return ({ output }: { output: FileOutput }) => {
+    if (!("undoId" in output)) return { type: "json" as const, value: output }
+    const { undoId, ...value } = output
+    if (undoId && undone?.has(undoId)) {
+      return {
+        type: "text" as const,
+        value: `用户已撤销对 ${"path" in value ? value.path : value.deleted} 的这次操作。需要时请重新读取当前文件。`,
+      }
+    }
+    return { type: "json" as const, value }
+  }
+}
+
 const writeFileDescription =
   "Create a NEW file or overwrite a small file inside the workspace/ directory. For modifying existing files (especially files over 50 lines), ALWAYS prefer edit_file instead to avoid slow rewrites and output truncation."
 
 export const writeFileTool = tool({
   description: writeFileDescription,
   ...toolSchemas.write_file,
+  toModelOutput: fileOutputForModel(),
   execute: async ({ path, content }) => {
     try {
       return await writeWorkspaceFile(path, content)
@@ -73,6 +96,7 @@ const editFileDescription =
 export const editFileTool = tool({
   description: editFileDescription,
   ...toolSchemas.edit_file,
+  toModelOutput: fileOutputForModel(),
   execute: async ({ path, edits }) => {
     try {
       return await editWorkspaceFile(path, edits)
@@ -88,10 +112,11 @@ export const deleteFileTool = tool({
   description:
     "Delete a file or directory inside the workspace/ folder. In ask mode, wait for user approval. Never use a command to perform a rejected operation.",
   ...toolSchemas.delete_file,
+  toModelOutput: fileOutputForModel(),
   execute: async ({ path }) => {
     try {
-      await deleteWorkspaceFile(path)
-      return { approved: true as const, deleted: path }
+      const deletion = await deleteWorkspaceFile(path)
+      return { approved: true as const, ...deletion }
     } catch (err) {
       return {
         approved: true as const,
@@ -100,6 +125,15 @@ export const deleteFileTool = tool({
     }
   },
 })
+
+export function fileHistoryTools(undone: ReadonlySet<string>) {
+  const toModelOutput = fileOutputForModel(undone)
+  return {
+    write_file: { ...writeFileTool, toModelOutput },
+    edit_file: { ...editFileTool, toModelOutput },
+    delete_file: { ...deleteFileTool, toModelOutput },
+  }
+}
 
 // The client applies the current turn's command policy before running the command.
 export const runCommandTool = tool({

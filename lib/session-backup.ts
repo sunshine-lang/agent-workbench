@@ -8,6 +8,7 @@ import { toolSchemas } from "@/tools/tool-schemas"
 
 const metadataSchema = z.object({
   permissionMode: z.enum(["ask", "assist", "full"]).optional(),
+  undoneIds: z.array(z.uuid()).optional(),
   reasoningDurations: z.record(z.string(), z.number()).optional(),
   usage: z
     .object({

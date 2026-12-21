@@ -398,7 +398,17 @@ function LoadedWorkspace({ history }: { history: SessionHistory }) {
     setSelectedFile(path)
     openWorkspace()
   }, [openWorkspace])
-  const refreshWorkspace = React.useCallback(() => {
+  const refreshWorkspace = React.useCallback((removed?: string[]) => {
+    if (removed?.length) {
+      setSelectedFile((current) =>
+        current &&
+        removed.some(
+          (file) => current === file || current.startsWith(file + "/")
+        )
+          ? null
+          : current
+      )
+    }
     setWorkspaceRefresh((n) => n + 1)
   }, [])
   const [workspaceTree, setWorkspaceTree] = React.useState<WorkspaceTreeNode[]>(
