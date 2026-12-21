@@ -2,12 +2,12 @@ export const PERMISSION_MODES = [
   {
     value: "ask",
     label: "请求批准",
-    description: "编辑外部文件和使用互联网时始终询问",
+    description: "读取文件直接进行，新建、覆盖、编辑、删除、执行命令和网页搜索前先询问",
   },
   {
     value: "assist",
     label: "帮我批准",
-    description: "仅对检测到的风险操作请求批准",
+    description: "文件工具直接执行，检测到高风险命令时询问",
   },
   {
     value: "full",
@@ -31,7 +31,7 @@ export function normalizePermissionMode(value: unknown): PermissionMode {
 
 export function permissionSystemNote(mode: PermissionMode): string {
   if (mode === "ask") {
-    return "\n\nASK MODE: File reads, edits, and deletes inside workspace/ run immediately. web_search and any command that uses the network or touches anything outside workspace/ wait for approval. If the user rejects an action, do not retry it."
+    return "\n\nASK MODE: Read and list workspace files directly. Use write_file, edit_file or delete_file for changes. These actions, all shell commands and web searches require user approval. Wait for the tool result before claiming success. If the user rejects an action, do not retry it or use another tool to perform it."
   }
   if (mode === "full") {
     return "\n\nFULL ACCESS: Do not wait for approval, including network commands. File tools still cannot touch paths outside workspace/."

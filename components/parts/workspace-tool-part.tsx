@@ -197,7 +197,9 @@ export function WriteFilePart({
       streaming={isStreaming}
       failed={failed}
       icon={<FilePlus2Icon />}
-      runningTitle={`正在写入 ${filePath}`}
+      denied={part.state === "output-denied"}
+      deniedTitle={`已拒绝写入 ${filePath}`}
+      runningTitle={`正在准备写入 ${filePath}`}
       failedTitle={`写入失败 ${filePath}`}
       title={
         output && !("error" in output)
@@ -205,7 +207,7 @@ export function WriteFilePart({
           : `写入 ${filePath}`
       }
       description={
-        !isStreaming && part.state !== "output-available" && part.state !== "output-error" ? (
+        !isStreaming && (part.state === "input-streaming" || part.state === "input-available") ? (
           <ToolDescription>输出被截断，可让 AI 重试局部编辑</ToolDescription>
         ) : output && !("error" in output) ? (
           <ToolDescription>
@@ -257,7 +259,9 @@ export function EditFilePart({
       streaming={isStreaming}
       failed={failed}
       icon={<FileDiffIcon />}
-      runningTitle={`正在编辑 ${filePath}`}
+      denied={part.state === "output-denied"}
+      deniedTitle={`已拒绝修改 ${filePath}`}
+      runningTitle={`正在准备修改 ${filePath}`}
       failedTitle={`编辑失败 ${filePath}`}
       title={
         output && !("error" in output) ? `已编辑 ${output.path}` : `编辑 ${filePath}`
@@ -283,9 +287,22 @@ export function EditFilePart({
 }
 
 export function DeleteFilePart({ part }: { part: DeleteFileToolPart }) {
-  if (part.state !== "output-available") return null
-
   const filePath = part.input?.path ?? "文件"
+  if (part.state !== "output-available") {
+    if (part.state === "input-streaming" || part.state === "input-available") return null
+    return (
+      <Tool
+        state={part.state}
+        streaming={false}
+        denied={part.state === "output-denied"}
+        deniedTitle={`已拒绝删除 ${filePath}`}
+        failed={part.state === "output-error"}
+        failedTitle={`删除失败 ${filePath}`}
+        icon={<Trash2Icon />}
+        title={`删除 ${filePath}`}
+      />
+    )
+  }
   const output = part.output
   const denied = !output.approved
   const failed = output.approved && "error" in output

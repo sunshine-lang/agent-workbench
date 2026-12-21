@@ -436,9 +436,9 @@ export function SettingsDialog({
                 <Separator />
 
                 <div>
-                  <h3 className="text-sm font-medium">本地工作区沙箱目录</h3>
+                  <h3 className="text-sm font-medium">本地工作区目录</h3>
                   <p className="text-muted-foreground mt-0.5 text-xs">
-                    所有文件读写与命令执行均限制在以下目录内，不会影响项目其他文件。
+                    文件工具在此目录内读写。命令从这里启动，可能影响其他目录。
                   </p>
                   <div className="bg-muted/40 mt-3 flex min-w-0 items-center gap-2 rounded-xl border px-3 py-2 font-mono text-xs">
                     <FolderOpenIcon className="size-4 shrink-0 opacity-60" />

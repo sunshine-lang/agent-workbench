@@ -1,20 +1,30 @@
 "use client"
 
-import ReactMarkdown from "react-markdown"
-import remarkGfm from "remark-gfm"
+import { Streamdown } from "streamdown"
 
 import { MarkdownPre } from "@/components/markdown-code"
 import { type TextMessagePart } from "@/tools"
 
-export function TextPart({ part }: { part: TextMessagePart }) {
+const components = { pre: MarkdownPre }
+const remarkRehypeOptions = { allowDangerousHtml: false }
+
+export function TextPart({
+  part,
+  streaming,
+}: {
+  part: TextMessagePart
+  streaming: boolean
+}) {
   return (
-    <div className="typeset typeset-docs">
-      <ReactMarkdown
-        remarkPlugins={[remarkGfm]}
-        components={{ pre: MarkdownPre }}
-      >
-        {part.text}
-      </ReactMarkdown>
-    </div>
+    <Streamdown
+      className="typeset typeset-docs"
+      components={components}
+      remarkRehypeOptions={remarkRehypeOptions}
+      controls={false}
+      mode={streaming ? "streaming" : "static"}
+      isAnimating={streaming}
+    >
+      {part.text}
+    </Streamdown>
   )
 }

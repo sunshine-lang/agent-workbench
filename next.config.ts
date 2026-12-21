@@ -7,7 +7,6 @@ const nextConfig: NextConfig = {
   turbopack: {
     resolveAlias: {
       clsx: "cn",
-      "tailwind-merge": "cn",
     },
   },
 }

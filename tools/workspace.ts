@@ -182,7 +182,7 @@ export const editFileTool = tool({
 
 export const deleteFileTool = tool({
   description:
-    "Delete a file or directory inside the workspace/ folder. This runs immediately under the default sandbox. It cannot delete anything outside workspace/.",
+    "Delete a file or directory inside the workspace/ folder. In ask mode, wait for user approval. Never use a command to perform a rejected operation.",
   inputSchema: z.object({
     path: z
       .string()
@@ -220,11 +220,10 @@ export const deleteFileTool = tool({
   },
 })
 
-// Commands have no server execute so the client can run safe ones immediately
-// and ask before network or paths that leave workspace/.
+// The client applies the current turn's command policy before running the command.
 export const runCommandTool = tool({
   description:
-    "Run a shell command with workspace/ as the working directory. In assist mode, ordinary commands run immediately and only risky ones wait. In ask mode, network and paths outside workspace/ always wait. In full access, commands run without asking.",
+    "Run a shell command with workspace/ as the working directory. In assist mode, ordinary commands run immediately and only risky ones wait. In ask mode, every command waits for approval. Never use commands to bypass a file approval. In full access, commands run without asking.",
   inputSchema: z.object({
     command: z
       .string()

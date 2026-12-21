@@ -58,7 +58,7 @@ type StepPart = Extract<
   }
 >
 
-export function ChatMessage({
+export const ChatMessage = React.memo(function ChatMessage({
   message,
   isStreaming = false,
   onRetry,
@@ -184,7 +184,13 @@ export function ChatMessage({
       <MessageContent>
         {blocks.map((block, index) => {
           if (!Array.isArray(block)) {
-            return <TextPart key={index} part={block} />
+            return (
+              <TextPart
+                key={index}
+                part={block}
+                streaming={isStreaming && index === blocks.length - 1}
+              />
+            )
           }
 
           const hasFollowingBlock = index < blocks.length - 1
@@ -199,7 +205,14 @@ export function ChatMessage({
             return sum + ms
           }, 0)
 
-          if (block.length >= 2) {
+          // Keep outstanding and denied operations visible outside the collapsed summary.
+          const showDecisions = block.some(
+            (part) =>
+              part.state === "approval-requested" ||
+              part.state === "approval-responded" ||
+              part.state === "output-denied"
+          )
+          if (block.length >= 2 && !showDecisions) {
             return (
               <ChainOfThought
                 key={index}
@@ -245,7 +258,7 @@ export function ChatMessage({
       </MessageContent>
     </Message>
   )
-}
+})
 
 function isStepFailed(part: StepPart): boolean {
   if (part.type === "reasoning") return false
@@ -392,7 +405,6 @@ function isStepPart(part: ChatMessagePart): part is StepPart {
   // Pending client-resolved tools render in QuestionCard or ApprovalCard, not Trace.
   if (
     part.type === "tool-ask_user" ||
-    part.type === "tool-delete_file" ||
     part.type === "tool-run_command" ||
     (part.type === "tool-web_search" && part.state === "input-available")
   ) {
@@ -404,6 +416,7 @@ function isStepPart(part: ChatMessagePart): part is StepPart {
     part.type === "tool-list_files" ||
     part.type === "tool-read_file" ||
     part.type === "tool-edit_file" ||
+    part.type === "tool-delete_file" ||
     part.type === "tool-write_file" ||
     part.type === "tool-github_repo" ||
     part.type === "tool-web_search"

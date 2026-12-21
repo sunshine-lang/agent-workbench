@@ -20,6 +20,7 @@ import {
   saveSettings,
   type WorkbenchSettings,
 } from "@/lib/settings"
+import { createSessionDraft, type SessionDraft } from "@/lib/session-draft"
 import { type WorkspaceTreeNode } from "@/lib/workspace-fs"
 import { type ChatUIMessage } from "@/tools"
 import { Chat } from "@/components/chat"
@@ -66,7 +67,8 @@ import {
   SidebarTrigger,
   useSidebar,
 } from "@/components/ui/sidebar"
-interface Session {
+
+interface StoredSession {
   id: string
   title: string
   customTitle?: boolean
@@ -74,6 +76,10 @@ interface Session {
   pinnedAt?: number
   updatedAt: number
   messages: ChatUIMessage[]
+}
+
+interface Session extends StoredSession {
+  draft: SessionDraft
 }
 
 const STORAGE_KEY = "chat-sessions-v1"
@@ -93,6 +99,7 @@ function newSession(): Session {
     title: "新对话",
     updatedAt: Date.now(),
     messages: [],
+    draft: createSessionDraft(),
   }
 }
 
@@ -113,11 +120,30 @@ function groupLabel(s: Session) {
 
 const GROUP_ORDER = ["已置顶", "今天", "昨天", "近 7 天", "更早"]
 
-function withPinTime(session: Session): Session {
+function withPinTime(session: StoredSession): StoredSession {
   if (!session.pinned) return session
   if (typeof session.pinnedAt === "number") return session
   return { ...session, pinnedAt: session.updatedAt }
 }
+
+function loadSessions(): Session[] {
+  if (typeof window === "undefined") return []
+  try {
+    const saved: StoredSession[] = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "[]")
+    if (Array.isArray(saved) && saved.length) {
+      return saved.map((session) => ({
+        ...withPinTime(session),
+        draft: createSessionDraft(),
+      }))
+    }
+  } catch {
+    // Storage may be unavailable in a private browsing session.
+  }
+  return [newSession()]
+}
+
+// Keep the server and hydration snapshots empty until browser state is available.
+const subscribeToHydration = () => () => {}
 
 function compareSessions(a: Session, b: Session) {
   if (a.pinned && b.pinned) {
@@ -154,7 +180,7 @@ function SessionSidebar({
   groups,
   activeId,
   editingId,
-  busyId,
+  busyIds,
   onSelect,
   onRenameStart,
   onRenameCancel,
@@ -171,7 +197,7 @@ function SessionSidebar({
   groups: Array<{ label: string; items: Session[] }>
   activeId: string
   editingId: string | null
-  busyId: string | null
+  busyIds: ReadonlySet<string>
   onSelect: (id: string) => void
   onRenameStart: (id: string) => void
   onRenameCancel: () => void
@@ -251,14 +277,17 @@ function SessionSidebar({
                         }}
                         onDoubleClick={() => onRenameStart(session.id)}
                       >
-                        {busyId === session.id ? (
-                          <LoaderIcon className="animate-spin" />
+                        {busyIds.has(session.id) ? (
+                          <LoaderIcon className="animate-spin" aria-label="正在生成" />
                         ) : session.pinned ? (
                           <PinIcon className="opacity-60" />
                         ) : (
                           <MessageSquareIcon className="opacity-60" />
                         )}
                         <span>{session.title}</span>
+                        {session.id !== activeId && session.draft.hasContent() && (
+                          <span className="text-muted-foreground text-xs">草稿</span>
+                        )}
                       </SidebarMenuButton>
                     )}
                     {editingId !== session.id && (
@@ -332,9 +361,10 @@ function collectFilePaths(nodes: WorkspaceTreeNode[]): string[] {
 }
 
 export function Workspace() {
-  const [sessions, setSessions] = React.useState<Session[]>([])
-  const [activeId, setActiveId] = React.useState("")
-  const [ready, setReady] = React.useState(false)
+  const ready = React.useSyncExternalStore(subscribeToHydration, () => true, () => false)
+  const [storedSessions, setSessions] = React.useState(loadSessions)
+  const [activeId, setActiveId] = React.useState(storedSessions[0]?.id ?? "")
+  const sessions = ready ? storedSessions : []
   const [query, setQuery] = React.useState("")
   const [rightCollapsed, setRightCollapsed] = React.useState(true)
   const workspacePanelRef = React.useRef<PanelImperativeHandle | null>(null)
@@ -378,15 +408,22 @@ export function Workspace() {
   }, [closeWorkspace])
   const [selectedFile, setSelectedFile] = React.useState<string | null>(null)
   const [workspaceRefresh, setWorkspaceRefresh] = React.useState(0)
+  const openFile = React.useCallback((path: string) => {
+    setSelectedFile(path)
+    openWorkspace()
+  }, [openWorkspace])
+  const refreshWorkspace = React.useCallback(() => {
+    setWorkspaceRefresh((n) => n + 1)
+  }, [])
   const [workspaceTree, setWorkspaceTree] = React.useState<WorkspaceTreeNode[]>(
     []
   )
-  const [loadingTree, setLoadingTree] = React.useState(false)
-  const [attachedFiles, setAttachedFiles] = React.useState<string[]>([])
+  const [loadedRefresh, setLoadedRefresh] = React.useState<number | null>(null)
+  const loadingTree = loadedRefresh !== workspaceRefresh
   const [editingId, setEditingId] = React.useState<string | null>(null)
-  const [busyId, setBusyId] = React.useState<string | null>(null)
-  const [settings, setSettings] =
-    React.useState<WorkbenchSettings>(DEFAULT_SETTINGS)
+  const [busyIds, setBusyIds] = React.useState(() => new Set<string>())
+  const [storedSettings, setSettings] = React.useState<WorkbenchSettings>(loadSettings)
+  const settings = ready ? storedSettings : DEFAULT_SETTINGS
   const [settingsOpen, setSettingsOpen] = React.useState(false)
   const [settingsTab, setSettingsTab] = React.useState<SettingsTab>("models")
   const [apiStatus, setApiStatus] = React.useState<ApiStatus>({
@@ -398,41 +435,31 @@ export function Workspace() {
     workspaceRoot: "",
   })
 
-  const checkConnection = React.useCallback(async () => {
-    setApiStatus((prev) => ({ ...prev, loading: true }))
-    try {
-      const res = await fetch("/api/models?check=1")
-      const data = await res.json()
-      setApiStatus({
-        loading: false,
-        configured: Boolean(data.configured),
-        connected: Boolean(data.connected),
-        provider: String(data.provider ?? "SiliconFlow"),
-        baseURL: String(data.baseURL ?? "https://api.siliconflow.cn/v1"),
-        workspaceRoot: String(data.workspaceRoot ?? ""),
-        error: typeof data.error === "string" ? data.error : undefined,
+  const checkConnection = React.useCallback(() => {
+    return fetch("/api/models?check=1")
+      .then((res) => res.json())
+      .then((data) => {
+        setApiStatus({
+          loading: false,
+          configured: Boolean(data.configured),
+          connected: Boolean(data.connected),
+          provider: String(data.provider ?? "SiliconFlow"),
+          baseURL: String(data.baseURL ?? "https://api.siliconflow.cn/v1"),
+          workspaceRoot: String(data.workspaceRoot ?? ""),
+          error: typeof data.error === "string" ? data.error : undefined,
+        })
       })
-    } catch {
-      setApiStatus((prev) => ({
-        ...prev,
-        loading: false,
-        connected: false,
-        error: "无法连接本地服务检查 API 状态",
-      }))
-    }
+      .catch(() => {
+        setApiStatus((prev) => ({
+          ...prev,
+          loading: false,
+          connected: false,
+          error: "无法连接本地服务检查 API 状态",
+        }))
+      })
   }, [])
 
-  // Load saved sessions and settings from the browser once on mount.
   React.useEffect(() => {
-    let saved: Session[] = []
-    try {
-      saved = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "[]")
-    } catch {}
-    const list = (saved.length ? saved : [newSession()]).map(withPinTime)
-    setSessions(list)
-    setActiveId(list[0].id)
-    setSettings(loadSettings())
-    setReady(true)
     void checkConnection()
   }, [checkConnection])
 
@@ -443,15 +470,14 @@ export function Workspace() {
   React.useEffect(() => {
     if (!ready) return
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(sessions))
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(storedSessions))
     } catch {
       // Ignore quota errors if large image attachments exceed browser localStorage limits.
     }
-  }, [sessions, ready])
+  }, [storedSessions, ready])
 
   React.useEffect(() => {
     let cancelled = false
-    setLoadingTree(true)
     fetch("/api/workspace")
       .then((res) => res.json())
       .then((data) => {
@@ -461,7 +487,7 @@ export function Workspace() {
       })
       .catch(() => {})
       .finally(() => {
-        if (!cancelled) setLoadingTree(false)
+        if (!cancelled) setLoadedRefresh(workspaceRefresh)
       })
     return () => {
       cancelled = true
@@ -498,16 +524,31 @@ export function Workspace() {
     []
   )
 
+  const handleBusy = React.useCallback((id: string, busy: boolean) => {
+    setBusyIds((prev) => {
+      if (prev.has(id) === busy) return prev
+      const next = new Set(prev)
+      if (busy) next.add(id)
+      else next.delete(id)
+      return next
+    })
+  }, [])
+
   function createSession() {
-    // Reuse the current empty session instead of piling up blank ones.
     const current = sessions.find((s) => s.id === activeId)
-    if (current && current.messages.length === 0) return
+    if (
+      current &&
+      current.messages.length === 0 &&
+      !current.draft.hasContent() &&
+      !busyIds.has(current.id)
+    ) return
     const s = newSession()
     setSessions((prev) => [s, ...prev])
     setActiveId(s.id)
   }
 
   function deleteSession(id: string) {
+    handleBusy(id, false)
     const rest = sessions.filter((s) => s.id !== id)
     const list = rest.length ? rest : [newSession()]
     setSessions(list)
@@ -554,6 +595,7 @@ export function Workspace() {
 
   function clearAllSessions() {
     const fresh = newSession()
+    setBusyIds(new Set())
     setSessions([fresh])
     setActiveId(fresh.id)
   }
@@ -582,7 +624,7 @@ export function Workspace() {
         groups={groups}
         activeId={activeId}
         editingId={editingId}
-        busyId={busyId}
+        busyIds={busyIds}
         onSelect={setActiveId}
         onRenameStart={setEditingId}
         onRenameCancel={() => setEditingId(null)}
@@ -629,44 +671,38 @@ export function Workspace() {
                   <PanelRightOpenIcon />
                 </Button>
               )}
-              {ready && active && (
-                <Chat
-                  key={active.id}
-                  id={active.id}
-                  models={effectiveModels}
-                  initialMessages={active.messages}
-                  onMessagesChange={(m) => handleMessages(active.id, m)}
-                  onBusyChange={(busy) =>
-                    setBusyId((cur) =>
-                      busy ? active.id : cur === active.id ? null : cur
-                    )
-                  }
-                  onOpenFile={(path) => {
-                    setSelectedFile(path)
-                    openWorkspace()
-                  }}
-                  onWorkspaceChange={() => {
-                    setWorkspaceRefresh((n) => n + 1)
-                  }}
-                  workspaceFiles={workspaceFiles}
-                  attachedFiles={attachedFiles}
-                  onAttachedFilesChange={setAttachedFiles}
-                  permissionMode={settings.permissionMode}
-                  onPermissionModeChange={(permissionMode) =>
-                    setSettings((prev) => ({
-                      ...prev,
-                      permissionMode,
-                    }))
-                  }
-                  planMode={settings.planMode}
-                  onPlanModeChange={(planMode) =>
-                    setSettings((prev) => ({
-                      ...prev,
-                      planMode,
-                    }))
-                  }
-                />
-              )}
+              {ready &&
+                sessions
+                  .filter((session) => session.id === activeId || busyIds.has(session.id))
+                  .map((session) => (
+                    <Chat
+                      key={session.id}
+                      id={session.id}
+                      models={effectiveModels}
+                      initialMessages={session.messages}
+                      active={session.id === activeId}
+                      onMessagesChange={handleMessages}
+                      onBusyChange={handleBusy}
+                      onOpenFile={openFile}
+                      onWorkspaceChange={refreshWorkspace}
+                      workspaceFiles={workspaceFiles}
+                      draft={session.draft}
+                      permissionMode={settings.permissionMode}
+                      onPermissionModeChange={(permissionMode) =>
+                        setSettings((prev) => ({
+                          ...prev,
+                          permissionMode,
+                        }))
+                      }
+                      planMode={settings.planMode}
+                      onPlanModeChange={(planMode) =>
+                        setSettings((prev) => ({
+                          ...prev,
+                          planMode,
+                        }))
+                      }
+                    />
+                  ))}
             </div>
           </ResizablePanel>
           <ResizableHandle
@@ -692,12 +728,8 @@ export function Workspace() {
               selectedPath={selectedFile}
               refreshKey={workspaceRefresh}
               onSelectPath={setSelectedFile}
-              onRefresh={() => setWorkspaceRefresh((n) => n + 1)}
-              onAttachFile={(filePath) => {
-                setAttachedFiles((prev) =>
-                  prev.includes(filePath) ? prev : [...prev, filePath]
-                )
-              }}
+              onRefresh={refreshWorkspace}
+              onAttachFile={(filePath) => active?.draft.attach(filePath)}
               onCollapse={closeWorkspace}
             />
           </ResizablePanel>
@@ -711,7 +743,10 @@ export function Workspace() {
         settings={settings}
         onSettingsChange={setSettings}
         apiStatus={apiStatus}
-        onCheckConnection={checkConnection}
+        onCheckConnection={() => {
+          setApiStatus((prev) => ({ ...prev, loading: true }))
+          return checkConnection()
+        }}
         sessionCount={sessions.length}
         onExportJson={exportSessionsJson}
         onExportCurrentMarkdown={exportCurrentMarkdown}

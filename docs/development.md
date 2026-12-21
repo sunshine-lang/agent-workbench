@@ -11,8 +11,9 @@
 1. [输入框](../components/prompt-form.tsx)收集消息和附件。[聊天组件](../components/chat.tsx)把当前会话、模型、权限、计划模式和预算发给 `POST /api/chat`。
 2. [聊天路由](../app/api/chat/route.ts)检查模型 ID 的格式，按[工具注册表](../tools/index.ts)选择可用工具，校验消息，把本轮引用的文本加入系统提示。开启计划模式时，模型拿不到 `edit_file`。
 3. [上下文处理](../lib/context-budget.ts)按预算保留最近的消息，从更早的消息中摘取文本和工具信息作为摘要。路由调用 [SiliconFlow 客户端](../lib/siliconflow.ts)，开始流式生成。
-4. [`edit_file` 的实现](../tools/workspace.ts)接收相对路径和一组 `oldText`、`newText`。[文件模块](../lib/workspace-fs.ts)检查路径，按顺序替换文本，保存改动前的内容并写回文件。[差异计算](../lib/diff.ts)给出增删行。
-5. [消息组件](../components/chat-message.tsx)识别 `tool-edit_file`。[文件变更行](../components/parts/file-change-row.tsx)显示文件名和增删行数。点击文件名后，[工作台](../components/workspace.tsx)打开[工作区面板](../components/workspace-panel.tsx)，通过[文件接口](../app/api/workspace/route.ts)读取内容和上一个版本。
+4. 选择「请求批准」时，聊天路由通过 AI SDK 的 `toolApproval` 暂停文件操作。[审批卡片](../components/approval-card.tsx)展示本次改动，聊天组件用 `addToolApprovalResponse` 提交决定。拒绝的操作不会执行。
+5. [`edit_file` 的实现](../tools/workspace.ts)接收相对路径和一组 `oldText`、`newText`。[文件模块](../lib/workspace-fs.ts)检查路径，按顺序替换文本，保存改动前的内容并写回文件。[差异计算](../lib/diff.ts)给出增删行。
+6. [消息组件](../components/chat-message.tsx)识别 `tool-edit_file`。[文件变更行](../components/parts/file-change-row.tsx)显示文件名和增删行数。点击文件名后，[工作台](../components/workspace.tsx)打开[工作区面板](../components/workspace-panel.tsx)，通过[文件接口](../app/api/workspace/route.ts)读取内容和上一个版本。
 
 ## 添加工具
 
@@ -27,7 +28,7 @@
 | 3. 展示 | [`components/parts/`](../components/parts/) 和 [`components/chat-message.tsx`](../components/chat-message.tsx) | 参照 `tool-github_repo`，在 `StepPart`、`isStepPart` 和 `renderStepPart` 三处接入 `tool-<name>`，处理等待、成功和错误状态 |
 | 4. 验证 | [项目脚本](../package.json)和浏览器 | 运行 `pnpm typecheck`、`pnpm lint`。用正常输入和无效输入分别试一次，再开计划模式确认工具是否按预期可用 |
 
-工具消息的类型从定义推断。需要在界面里回答或批准的工具，还要在[聊天组件](../components/chat.tsx)中接收输入并通过 `addToolOutput` 传回结果。使用新工具的约定可以写进系统提示，读写范围和审批规则要在执行代码里检查。
+工具消息的类型从定义推断。客户端执行的工具用 `addToolOutput` 传回结果。服务端文件工具由 [AI SDK 审批流程](https://ai-sdk.dev/docs/ai-sdk-ui/chatbot-tool-usage)恢复执行，浏览器只提交决定。审批签名密钥在本地服务启动时生成，服务重启后旧审批会失效，需要重新发起请求。使用新工具的约定可以写进系统提示，读写范围和审批规则要在执行代码里检查。
 
 ## 内置工具
 
@@ -42,6 +43,7 @@
 
 ## 模型和上下文
 
+- 打开长对话时，[聊天组件](../components/chat.tsx)先显示最近 30 条消息，向上翻到顶部再补 30 条。浏览器仍保留完整历史。发送时，[服务端](../lib/context-budget.ts)按模型能接收的长度，从新到旧选出能放下的原文，较早的内容会压缩成摘要。
 - [初始设置](../lib/settings.ts)的模型列表为空。用户在[模型设置](../components/settings-dialog.tsx)里添加模型后才能选择。服务端校验 ID 格式，可用性和工具调用能力取决于所选模型。
 - [思考档位](../lib/siliconflow.ts)从低到极高，对应请求中的 `thinking_budget` 为 2,048、4,096、8,192、16,384 token。模型是否支持这些参数由服务商决定。
 - [上下文设置](../lib/models.ts)提供 300K、600K、1M 三档。当前[聊天路由](../app/api/chat/route.ts)会取用户预算和本地估算窗口中的较小值。按现有规则，ID 含 `qwen3` 的模型按 131,072 计算，其他按 128,000 计算。因此把 300K 调到 1M 也不会增大当前路由的裁剪窗口。实际用量以服务商统计为准。
@@ -54,7 +56,11 @@
 | --- | --- |
 | `pnpm dev --hostname 127.0.0.1` | 启动开发服务器，只监听本机地址 |
 | `pnpm typecheck` | 检查 TypeScript 类型 |
+| `pnpm test` | 运行全部测试，包括[历史裁剪和摘要](../tests/context-budget.spec.ts)及[文件审批](../tests/file-approvals.spec.ts) |
+| `pnpm test:sessions` | 用模拟回复测试草稿、附件、后台生成、代码排版和长对话滚动，无需模型密钥 |
 | `pnpm lint` | 运行 ESLint |
 | `pnpm build` | 生成生产构建 |
+
+运行[会话测试](../tests/session-switching.spec.ts)前，先用 `pnpm exec playwright install chromium` 安装测试浏览器。也可以设置环境变量 `PLAYWRIGHT_CHANNEL=chrome` 使用本机 Chrome。测试会临时启动本地服务，请先停掉这个目录里正在运行的开发服务器。
 
 本地对话需要先按[快速开始](../README.md#快速开始)配置密钥。测试文件工具时，请用临时样例，保留仓库自带的 `workspace/README.md`。
