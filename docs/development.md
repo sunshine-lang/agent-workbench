@@ -49,7 +49,8 @@
 - 打开长对话时，[聊天组件](../components/chat.tsx)先显示最近 30 条消息，向上翻到顶部再补 30 条。浏览器仍保留完整历史。发送时，[服务端](../lib/context-budget.ts)按模型能接收的长度，从新到旧选出能放下的原文，较早的内容会压缩成摘要。
 - [初始设置](../lib/settings.ts)的模型列表为空。用户在[模型设置](../components/settings-dialog.tsx)里添加模型后才能选择。服务端校验 ID 格式，可用性和工具调用能力取决于所选模型。
 - [思考档位](../lib/siliconflow.ts)从低到极高，对应请求中的 `thinking_budget` 为 2,048、4,096、8,192、16,384 token。模型是否支持这些参数由服务商决定。
-- [上下文设置](../lib/models.ts)提供 300K、600K、1M 三档。当前[聊天路由](../app/api/chat/route.ts)会取用户预算和本地估算窗口中的较小值。按现有规则，ID 含 `qwen3` 的模型按 131,072 计算，其他按 128,000 计算。因此把 300K 调到 1M 也不会增大当前路由的裁剪窗口。实际用量以服务商统计为准。
+- [模型菜单](../components/model-select.tsx)和[聊天路由](../app/api/chat/route.ts)用[同一规则](../lib/models.ts)取用户预算和本地估算窗口的较小值。模型 ID 含 `qwen3` 时估算为 131,072，其他为 128,000。这是工作台的发送上限，服务商实际支持的容量可能不同。旧版 300K、600K、1M 在当前估算下结果相同，因此菜单只显示生效的上限，保留本地偏好。
+- [用量圈](../components/context-meter.tsx)显示最近一次模型调用的用量。服务端用 AI SDK 的 `messageMetadata` 保存模型、当次上限和用量。一个回复调用多次模型时只取最后一步，输出已含思考。旧记录缺少上限时标记为估算，未返回用量或换了模型时不显示百分比。
 - [输入框](../components/prompt-form.tsx)允许一条消息引用最多 5 个工作区文件，另可上传最多 5 个本地附件。聊天路由对引用的文本和上传的文本分别处理，每份最多取 64,000 个 UTF-16 码元，按 JavaScript 字符串长度计。
 - [生成配置](../app/api/chat/route.ts)设置 `isStepCount(8)` 和 `maxOutputTokens: 16384`，并传入请求的中断信号。连接断开时会通知模型端停止生成。
 
@@ -59,7 +60,7 @@
 | --- | --- |
 | `pnpm dev --hostname 127.0.0.1` | 启动开发服务器，只监听本机地址 |
 | `pnpm typecheck` | 检查 TypeScript 类型 |
-| `pnpm test` | 运行全部测试，包括[历史裁剪和摘要](../tests/context-budget.spec.ts)、[文件审批与撤销](../tests/file-approvals.spec.ts)和[会话迁移及恢复](../tests/session-history.spec.ts) |
+| `pnpm test` | 运行全部测试，包括[历史裁剪和摘要](../tests/context-budget.spec.ts)、[上下文用量](../tests/context-meter.spec.ts)、[文件审批与撤销](../tests/file-approvals.spec.ts)和[会话迁移及恢复](../tests/session-history.spec.ts) |
 | `pnpm test:sessions` | 测试会话存储、备份恢复、草稿、附件、后台生成、代码排版和长对话滚动，无需模型密钥 |
 | `pnpm lint` | 运行 ESLint |
 | `pnpm build` | 生成生产构建 |

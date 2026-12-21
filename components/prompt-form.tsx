@@ -18,6 +18,8 @@ import {
 } from "lucide-react"
 
 import {
+  DEFAULT_CONTEXT_BUDGET,
+  getContextLimit,
   type ContextBudget,
   type GatewayModel,
   type ThinkingMode,
@@ -143,7 +145,7 @@ export function PromptForm({
   onModelChange,
   thinkingMode = "medium",
   onThinkingModeChange,
-  contextBudget = 300_000,
+  contextBudget = DEFAULT_CONTEXT_BUDGET,
   onContextBudgetChange,
   permissionMode = "assist",
   onPermissionModeChange,
@@ -154,8 +156,6 @@ export function PromptForm({
   workspaceFiles = [],
   draft,
   contextUsage,
-  contextLimit = 300_000,
-  contextModelLimit,
   onSubmit,
   onStop,
 }: {
@@ -175,8 +175,6 @@ export function PromptForm({
   workspaceFiles?: string[]
   draft: SessionDraft
   contextUsage?: ChatUsageMetadata
-  contextLimit?: number
-  contextModelLimit?: number
   onSubmit: (
     text: string,
     workspaceFiles: string[],
@@ -746,11 +744,13 @@ export function PromptForm({
 
             {/* Right: Context ring + Model/Thinking + Circular Send */}
             <div className="ml-auto flex items-center gap-0.5">
-              <ContextMeter
-                usage={contextUsage}
-                limit={contextLimit}
-                modelLimit={contextModelLimit}
-              />
+              {model && (
+                <ContextMeter
+                  usage={contextUsage}
+                  modelId={model}
+                  limit={getContextLimit(model, contextBudget)}
+                />
+              )}
               <ModelSelect
                 models={models}
                 value={model}

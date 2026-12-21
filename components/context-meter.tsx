@@ -1,76 +1,64 @@
 "use client"
 
+import { Popover } from "@base-ui/react/popover"
+
 import { type ChatUsageMetadata } from "@/tools"
 import { Button } from "@/components/ui/button"
-import {
-  HoverCard,
-  HoverCardContent,
-  HoverCardTrigger,
-} from "@/components/ui/hover-card"
 import { Progress } from "@/components/ui/progress"
 import { cn } from "@/lib/utils"
 
-function formatTokens(value: number) {
-  if (value < 1000) return String(value)
-  if (value < 1_000_000) {
-    const scaled = value / 1000
-    const text = Number.isInteger(scaled)
-      ? String(scaled)
-      : scaled.toFixed(1).replace(/\.0$/, "")
-    return `${text}K`
-  }
-  const scaled = value / 1_000_000
-  const text = Number.isInteger(scaled)
-    ? String(scaled)
-    : scaled.toFixed(2).replace(/\.?0+$/, "")
-  return `${text}M`
-}
+const tokens = new Intl.NumberFormat("zh-CN")
 
 export function ContextMeter({
   usage,
+  modelId,
   limit,
-  modelLimit,
 }: {
   usage?: ChatUsageMetadata
+  modelId: string
   limit: number
-  modelLimit?: number
 }) {
+  const switched = usage?.modelId && usage.modelId !== modelId
+  // The server reports the window used by this particular model call.
+  // Pre-upgrade messages only have counts, so label their estimate.
+  const windowSize = switched ? limit : (usage?.limit ?? limit)
   const input = usage?.input ?? 0
   const output = usage?.output ?? 0
   const reasoning = usage?.reasoning ?? 0
-  // Reasoning tokens are already included in output.
-  const used = usage ? Math.max(usage.total, input + output) : 0
-  const rawPercent = limit > 0 ? (used / limit) * 100 : 0
-  const percent = Math.min(100, Math.round(rawPercent))
-  const displayPercent = used > 0 && percent === 0 ? "<1%" : `${percent}%`
+  // Reasoning is included in output. A multi-step turn reports its last step.
+  const used = Math.max(usage?.total ?? 0, input + output)
+  const hasUsage = !switched && used > 0 && windowSize > 0
+  const percent = hasUsage ? Math.min(100, (used / windowSize) * 100) : 0
+  const label = !hasUsage
+    ? "暂无用量"
+    : percent < 1
+      ? "<1%"
+      : percent > 99 && percent < 100
+        ? ">99%"
+        : `${Math.round(percent)}%`
   const radius = 6.5
   const circumference = 2 * Math.PI * radius
-  const strokeDashoffset =
-    circumference - (Math.min(100, rawPercent) / 100) * circumference
+  const strokeDashoffset = circumference * (1 - percent / 100)
   const ringColor =
     percent >= 90
       ? "text-destructive"
       : percent >= 70
         ? "text-amber-500"
         : "text-foreground/70"
-  const rows = [
-    { label: "输入", value: input },
-    { label: "输出", value: output },
-    { label: "思考", value: reasoning },
-  ]
 
   return (
-    <HoverCard>
-      <HoverCardTrigger
-        delay={10}
+    <Popover.Root>
+      <Popover.Trigger
+        openOnHover
+        delay={100}
         closeDelay={100}
         render={
           <Button
             type="button"
             variant="ghost"
             size="icon-sm"
-            aria-label={`上下文已用 ${displayPercent}`}
-            className="text-muted-foreground hover:text-foreground rounded-full"
+            aria-label={hasUsage ? `上下文已用 ${label}` : "上下文暂无用量"}
+            className="rounded-full text-muted-foreground hover:text-foreground"
           />
         }
       >
@@ -88,7 +76,8 @@ export function ContextMeter({
             fill="none"
             stroke="currentColor"
             strokeWidth="2"
-            className="opacity-20"
+            strokeDasharray={hasUsage ? undefined : "2 3"}
+            className={hasUsage ? "opacity-20" : "opacity-50"}
           />
           <circle
             cx="9"
@@ -103,35 +92,73 @@ export function ContextMeter({
             className={cn("transition-all duration-300", ringColor)}
           />
         </svg>
-      </HoverCardTrigger>
-      <HoverCardContent
-        side="top"
-        align="end"
-        sideOffset={8}
-        className="flex w-64 flex-col gap-3"
-      >
-        <div className="flex items-center justify-between gap-3 text-sm">
-          <span className="font-medium">上下文</span>
-          <span className="text-muted-foreground">
-            {formatTokens(used)} / {formatTokens(limit)}
-          </span>
-        </div>
-        <Progress value={percent} aria-label="上下文已用" />
-        <div className="flex flex-col gap-1 text-sm">
-          {rows.map((row) => (
-            <div key={row.label} className="flex justify-between gap-3">
-              <span className="text-muted-foreground">{row.label}</span>
-              <span>{formatTokens(row.value)}</span>
+      </Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Positioner
+          side="top"
+          align="center"
+          sideOffset={8}
+          className="z-50"
+        >
+          <Popover.Popup className="flex w-72 max-w-[calc(100vw-2rem)] flex-col gap-3 rounded-2xl bg-popover p-4 text-sm text-popover-foreground tabular-nums shadow-lg ring-1 ring-foreground/10 outline-none">
+            <div className="flex items-center justify-between gap-3">
+              <Popover.Title className="font-medium">上下文用量</Popover.Title>
+              <span
+                className={
+                  hasUsage ? ringColor : "text-xs text-muted-foreground"
+                }
+              >
+                {label}
+              </span>
             </div>
-          ))}
-        </div>
-        {modelLimit ? (
-          <div className="flex justify-between gap-3 border-t pt-2 text-sm">
-            <span className="text-muted-foreground">模型上限</span>
-            <span>{formatTokens(modelLimit)}</span>
-          </div>
-        ) : null}
-      </HoverCardContent>
-    </HoverCard>
+            {hasUsage ? (
+              <>
+                <div className="space-y-1.5">
+                  <Progress
+                    value={percent}
+                    aria-label="上下文已用"
+                    getAriaValueText={() => label}
+                  />
+                  <div className="flex justify-between gap-2 text-xs text-muted-foreground">
+                    <span>已用 {tokens.format(used)}</span>
+                    <span>工作台上限 {tokens.format(windowSize)}</span>
+                  </div>
+                </div>
+                <dl className="grid grid-cols-[1fr_auto] gap-x-3 gap-y-1 border-t pt-3 text-right">
+                  <dt className="text-left text-muted-foreground">输入</dt>
+                  <dd>{tokens.format(input)}</dd>
+                  <dt className="text-left text-muted-foreground">输出</dt>
+                  <dd>{tokens.format(output)}</dd>
+                  {reasoning > 0 && (
+                    <>
+                      <dt className="pl-3 text-left text-xs text-muted-foreground">
+                        其中思考
+                      </dt>
+                      <dd className="text-xs text-muted-foreground">
+                        {tokens.format(reasoning)}
+                      </dd>
+                    </>
+                  )}
+                </dl>
+              </>
+            ) : (
+              <div className="flex justify-between gap-2">
+                <span className="text-muted-foreground">当前上限</span>
+                <span>{tokens.format(windowSize)} tokens</span>
+              </div>
+            )}
+            <Popover.Description className="text-xs leading-relaxed text-muted-foreground">
+              {!hasUsage
+                ? switched
+                  ? "已切换模型，等待新模型返回用量。"
+                  : "模型返回用量后，这里会显示统计。"
+                : usage?.limit
+                  ? "按上次调用统计，单位为 token。"
+                  : "旧记录按工作台当前上限估算。"}
+            </Popover.Description>
+          </Popover.Popup>
+        </Popover.Positioner>
+      </Popover.Portal>
+    </Popover.Root>
   )
 }

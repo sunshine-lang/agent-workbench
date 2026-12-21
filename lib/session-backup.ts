@@ -12,6 +12,8 @@ const metadataSchema = z.object({
   reasoningDurations: z.record(z.string(), z.number()).optional(),
   usage: z
     .object({
+      modelId: z.string().optional(),
+      limit: z.number().int().positive().optional(),
       input: z.number(),
       output: z.number(),
       reasoning: z.number(),

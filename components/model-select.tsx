@@ -4,6 +4,8 @@ import { ChevronDownIcon } from "lucide-react"
 
 import {
   CONTEXT_BUDGETS,
+  DEFAULT_CONTEXT_BUDGET,
+  getContextLimit,
   THINKING_MODES,
   isContextBudget,
   isThinkingMode,
@@ -18,6 +20,7 @@ import {
   DropdownMenuLabel,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
+  DropdownMenuSeparator,
   DropdownMenuSub,
   DropdownMenuSubContent,
   DropdownMenuSubTrigger,
@@ -64,7 +67,7 @@ export function ModelSelect({
   onValueChange,
   thinkingMode = "medium",
   onThinkingModeChange,
-  contextBudget = 300_000,
+  contextBudget = DEFAULT_CONTEXT_BUDGET,
   onContextBudgetChange,
 }: {
   models: GatewayModel[]
@@ -80,9 +83,13 @@ export function ModelSelect({
   const effort =
     THINKING_MODES.find((mode) => mode.value === thinkingMode) ??
     THINKING_MODES[0]
-  const budget =
-    CONTEXT_BUDGETS.find((item) => item.value === contextBudget) ??
-    CONTEXT_BUDGETS[0]
+  const limit = getContextLimit(value, contextBudget)
+  // Several saved preferences may map to the same working limit. Only
+  // offer a choice if a different selection can change the request.
+  const options = CONTEXT_BUDGETS.map(({ value: budget }) => ({
+    budget,
+    limit: getContextLimit(value, budget),
+  })).filter((item, i, all) => i === 0 || all[i - 1].limit !== item.limit)
 
   return (
     <DropdownMenu>
@@ -130,23 +137,25 @@ export function ModelSelect({
             </DropdownMenuRadioGroup>
           </SettingSubmenu>
         )}
-        {onContextBudgetChange && (
-          <SettingSubmenu label="上下文" value={budget.label}>
+        {current && onContextBudgetChange && options.length > 1 && (
+          <SettingSubmenu label="上下文" value={limit.toLocaleString("zh-CN")}>
             <DropdownMenuRadioGroup
-              value={String(contextBudget)}
+              value={String(
+                options.find((item) => item.limit === limit)?.budget
+              )}
               onValueChange={(next) => {
                 const picked = Number(next)
                 if (isContextBudget(picked)) onContextBudgetChange(picked)
               }}
             >
               <DropdownMenuGroup>
-                {CONTEXT_BUDGETS.map((item) => (
+                {options.map((item) => (
                   <DropdownMenuRadioItem
-                    key={item.value}
-                    value={String(item.value)}
+                    key={item.budget}
+                    value={String(item.budget)}
                     closeOnClick
                   >
-                    {item.label}
+                    {item.limit.toLocaleString("zh-CN")}
                   </DropdownMenuRadioItem>
                 ))}
               </DropdownMenuGroup>
@@ -177,6 +186,17 @@ export function ModelSelect({
             </DropdownMenuGroup>
           </DropdownMenuRadioGroup>
         </SettingSubmenu>
+        {current && options.length === 1 && (
+          <DropdownMenuGroup>
+            <DropdownMenuSeparator />
+            <DropdownMenuLabel className="flex justify-between gap-3">
+              <span>上下文上限</span>
+              <span className="tabular-nums">
+                {limit.toLocaleString("zh-CN")}
+              </span>
+            </DropdownMenuLabel>
+          </DropdownMenuGroup>
+        )}
       </DropdownMenuContent>
     </DropdownMenu>
   )

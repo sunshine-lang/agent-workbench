@@ -15,9 +15,8 @@ import {
 } from "@/lib/context-budget"
 import { siliconflow } from "@/lib/siliconflow"
 import {
-  getContextWindow,
+  getContextLimit,
   isModelAllowed,
-  normalizeContextBudget,
   normalizeThinkingMode,
 } from "@/lib/models"
 import {
@@ -126,10 +125,10 @@ export async function POST(req: Request) {
   const thinkingMode = normalizeThinkingMode(
     (body as { thinkingMode?: unknown })?.thinkingMode
   )
-  const contextBudget = normalizeContextBudget(
+  const sendLimit = getContextLimit(
+    modelId,
     (body as { contextBudget?: unknown })?.contextBudget
   )
-  const sendLimit = Math.min(contextBudget, getContextWindow(modelId))
   const fitted = fitMessagesToBudget(
     messages,
     sendLimit,
@@ -176,7 +175,7 @@ export async function POST(req: Request) {
       ? lastMessage.parts.filter((part) => part.type === "reasoning").length
       : 0
   const reasoningStarts = new Map<string, { index: number; time: number }>()
-  let hasStepUsage = false
+  let sawStep = false
 
   return createUIMessageStreamResponse({
     stream: toUIMessageStream({
@@ -202,33 +201,29 @@ export async function POST(req: Request) {
           }
         }
 
-        if (part.type === "finish-step" && part.usage) {
-          const input = part.usage.inputTokens ?? 0
-          const output = part.usage.outputTokens ?? 0
-          const reasoning = part.usage.outputTokenDetails?.reasoningTokens ?? 0
-          const total = part.usage.totalTokens ?? input + output
-          if (total > 0 || input > 0 || output > 0) {
-            hasStepUsage = true
-            return {
-              usage: { input, output, reasoning, total },
-            }
-          }
-        }
+        // A tool loop can call the model several times. Its cumulative usage
+        // is not the size of any one context window.
+        if (part.type === "finish-step") sawStep = true
+        const usage =
+          part.type === "finish-step"
+            ? part.usage
+            : part.type === "finish" && !sawStep
+              ? part.totalUsage
+              : undefined
+        if (!usage) return undefined
 
-        if (part.type === "finish" && !hasStepUsage && part.totalUsage) {
-          const input = part.totalUsage.inputTokens ?? 0
-          const output = part.totalUsage.outputTokens ?? 0
-          const reasoning =
-            part.totalUsage.outputTokenDetails?.reasoningTokens ?? 0
-          const total = part.totalUsage.totalTokens ?? input + output
-          if (total > 0 || input > 0 || output > 0) {
-            return {
-              usage: { input, output, reasoning, total },
-            }
-          }
+        const input = usage.inputTokens ?? 0
+        const output = usage.outputTokens ?? 0
+        return {
+          usage: {
+            modelId,
+            limit: sendLimit,
+            input,
+            output,
+            reasoning: usage.outputTokenDetails?.reasoningTokens ?? 0,
+            total: usage.totalTokens ?? input + output,
+          },
         }
-
-        return undefined
       },
       // Only rewrite the chat stream error. Tool failures keep their own text.
       redactToolErrors: false,

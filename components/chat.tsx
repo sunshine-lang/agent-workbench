@@ -9,7 +9,6 @@ import {
 
 import { commandApprovalReason } from "@/lib/command-policy"
 import {
-  getContextWindow,
   loadContextBudget,
   loadThinkingMode,
   saveContextBudget,
@@ -201,13 +200,8 @@ export function Chat({
     saveContextBudget(resolvedModel, budget)
   }
 
-  const savedUsage = React.useMemo(
-    () => initialMessages.findLast((m) => m.metadata?.usage)?.metadata?.usage,
-    [initialMessages]
-  )
-  const latestUsage = lastMessage?.metadata?.usage ?? savedUsage
-
-  const modelLimit = getContextWindow(resolvedModel, models)
+  // Never silently reuse a prior reply when the newest one lacks usage.
+  const latestReply = messages.findLast((message) => message.role === "assistant")
 
   const requestBody = {
     model: resolvedModel,
@@ -461,9 +455,7 @@ export function Chat({
           waitingForDecision={waiting}
           workspaceFiles={workspaceFiles}
           draft={draft}
-          contextUsage={latestUsage}
-          contextLimit={contextBudget}
-          contextModelLimit={modelLimit}
+          contextUsage={latestReply?.metadata?.usage}
           onSubmit={(text, files, localAttachments, editingId) => {
             if (!resolvedModel) return
             const imageFiles = localAttachments

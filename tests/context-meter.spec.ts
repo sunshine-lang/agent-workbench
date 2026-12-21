@@ -1,0 +1,225 @@
+import { mock } from "node:test"
+import { expect, test, type Page } from "@playwright/test"
+import { convertArrayToReadableStream, MockLanguageModelV4 } from "ai/test"
+
+import { POST } from "../app/api/chat/route"
+import { getContextLimit } from "../lib/models"
+import { readBackup } from "../lib/session-backup"
+import { siliconflow } from "../lib/siliconflow"
+import type { ChatUsageMetadata } from "../tools"
+import { readFileTool } from "../tools/workspace"
+
+const counts = { input: 56_000, output: 8_000, reasoning: 2_000, total: 64_000 }
+const measured = { ...counts, modelId: "mock", limit: 128_000 }
+const session = (usage?: ChatUsageMetadata) => ({
+  id: "test",
+  title: "用量测试",
+  updatedAt: 1,
+  messages: usage
+    ? [
+        {
+          id: "reply",
+          role: "assistant",
+          metadata: { usage },
+          parts: [{ type: "text", text: "上一条回复" }],
+        },
+      ]
+    : [],
+})
+
+// Seed a pre-upgrade 1M setting. Use the actual route and SDK, with both
+// the provider and read_file stubbed so no files or live keys are needed.
+async function openChat(
+  page: Page,
+  usage?: ChatUsageMetadata,
+  allowMockChat = false
+) {
+  await page.addInitScript((saved) => {
+    if (sessionStorage.getItem("seeded")) return
+    sessionStorage.setItem("seeded", "yes")
+    localStorage.setItem(
+      "workbench-settings-v1",
+      JSON.stringify({
+        customModels: [
+          { id: "mock", name: "示例一" },
+          { id: "test/qwen3", name: "示例二" },
+        ],
+      })
+    )
+    localStorage.setItem(
+      "context-budget-by-model-v1",
+      JSON.stringify({ mock: 1_000_000 })
+    )
+    localStorage.setItem("chat-sessions-v1", JSON.stringify([saved]))
+  }, session(usage))
+  await page.route("**/api/**", async (route) => {
+    const req = route.request()
+    const pathname = new URL(req.url()).pathname
+    if (pathname === "/api/models")
+      return route.fulfill({ json: { configured: true, connected: true } })
+    if (pathname === "/api/workspace")
+      return route.fulfill({ json: { files: [] } })
+    if (pathname !== "/api/chat" || !allowMockChat) return route.abort()
+    const response = await POST(
+      new Request(req.url(), { method: "POST", body: req.postData() })
+    )
+    await route.fulfill({
+      status: response.status,
+      contentType: "text/event-stream",
+      body: await response.text(),
+    })
+  })
+  await page.goto("/")
+}
+
+test.afterEach(() => mock.restoreAll())
+
+test("旧设置和无效值都不能绕过工作台的模型上限", () => {
+  for (const budget of [
+    300_000,
+    600_000,
+    "1000000",
+    undefined,
+    0,
+    -1,
+    {},
+    Infinity,
+  ]) {
+    expect(getContextLimit("test/other", budget)).toBe(128_000)
+    expect(getContextLimit("test/Qwen3", budget)).toBe(131_072)
+  }
+})
+
+test("多步回复只算最后一次调用，思考不重复计入，刷新后保留", async ({
+  page,
+}) => {
+  const model = new MockLanguageModelV4({
+    doStream: async ({ prompt }) => {
+      const first = prompt.at(-1)?.role === "user"
+      const input = first ? 4_000 : counts.input
+      return {
+        stream: convertArrayToReadableStream([
+          ...(first
+            ? [
+                {
+                  type: "tool-call" as const,
+                  toolCallId: "call1",
+                  toolName: "read_file",
+                  input: JSON.stringify({ path: "demo.md" }),
+                },
+              ]
+            : [
+                { type: "text-start" as const, id: "reply" },
+                { type: "text-delta" as const, id: "reply", delta: "完成" },
+                { type: "text-end" as const, id: "reply" },
+              ]),
+          {
+            type: "finish",
+            finishReason: {
+              unified: first ? "tool-calls" : "stop",
+              raw: undefined,
+            },
+            usage: {
+              inputTokens: {
+                total: input,
+                noCache: input,
+                cacheRead: 0,
+                cacheWrite: 0,
+              },
+              outputTokens: { total: 8_000, text: 6_000, reasoning: 2_000 },
+            },
+          },
+        ]),
+      }
+    },
+  })
+  mock.method(siliconflow, "chat", () => model)
+  mock.method(readFileTool, "execute", async () => ({
+    path: "demo.md",
+    content: "A",
+    size: 1,
+    lines: 1,
+  }))
+  await openChat(page, undefined, true)
+  await expect(page.getByLabel("上下文暂无用量")).toBeVisible()
+  await page.locator("textarea").fill("查看示例")
+  await page.locator("textarea").press("Enter")
+  const meter = page.getByRole("button", { name: "上下文已用 50%" })
+  await meter.hover()
+  expect(model.doStreamCalls).toHaveLength(2)
+  const popup = page.getByRole("dialog", { name: "上下文用量" })
+  await expect(popup.getByRole("progressbar")).toHaveAttribute(
+    "aria-valuenow",
+    "50"
+  )
+  await expect(popup).toContainText("已用 64,000")
+  await expect(popup).toContainText("上限 128,000")
+  await expect(popup.getByRole("definition")).toHaveText([
+    "56,000",
+    "8,000",
+    "2,000",
+  ])
+  await page.reload()
+  await expect(meter).toBeVisible()
+})
+
+test("上限和菜单一致，切换模型后不沿用上一模型的百分比", async ({ page }) => {
+  await openChat(page, measured)
+  await page.getByRole("button", { name: /模型 示例一/ }).click()
+  const menu = page.getByRole("menu")
+  await expect(menu).toContainText("128,000")
+  await expect(menu).not.toContainText("1M")
+  await page.getByRole("menuitem", { name: /^模型/ }).hover()
+  await page.getByRole("menuitemradio", { name: "示例二" }).click()
+  await page.getByLabel("上下文暂无用量").hover()
+  const popup = page.getByRole("dialog", { name: "上下文用量" })
+  await expect(popup).toContainText("131,072")
+  await expect(popup).toContainText("已切换模型")
+  await expect(popup.getByRole("progressbar")).toHaveCount(0)
+  await page.getByRole("button", { name: /模型 示例二/ }).click()
+  await expect(menu).toContainText("131,072")
+})
+
+test("最新回复没有统计时，不借用上一条的用量", async ({ page }) => {
+  await openChat(page, measured)
+  await expect(page.getByLabel("上下文已用 50%")).toBeVisible()
+  await page.route("**/api/chat", (route) =>
+    route.fulfill({
+      contentType: "text/event-stream",
+      body: [
+        { type: "start", messageId: "next" },
+        { type: "text-start", id: "new" },
+        { type: "text-delta", id: "new", delta: "本次没有统计" },
+        { type: "text-end", id: "new" },
+        { type: "finish" },
+      ]
+        .map((chunk) => "data: " + JSON.stringify(chunk) + "\n\n")
+        .join(""),
+    })
+  )
+  await page.locator("textarea").fill("再试一次")
+  await page.locator("textarea").press("Enter")
+  await expect(page.getByText("本次没有统计")).toBeVisible()
+  await expect(page.getByLabel("上下文暂无用量")).toBeVisible()
+  await page.reload()
+  await expect(page.getByLabel("上下文暂无用量")).toBeVisible()
+})
+
+test("备份兼容旧用量，保留新记录的模型和生效上限", async () => {
+  for (const usage of [counts, measured]) {
+    const restored = await readBackup(JSON.stringify([session(usage)]))
+    expect(restored[0].messages[0].metadata?.usage).toEqual(usage)
+  }
+})
+
+test.describe("触屏", () => {
+  test.use({ hasTouch: true, viewport: { width: 390, height: 844 } })
+  test("轻点可查看旧记录的估算，小用量不会显示成 0%", async ({ page }) => {
+    await openChat(page, { input: 62, output: 2, reasoning: 0, total: 64 })
+    await page.getByRole("button", { name: "上下文已用 <1%" }).tap()
+    const popup = page.getByRole("dialog", { name: "上下文用量" })
+    await expect(popup).toContainText("估算")
+    await expect(popup).toContainText("上限 128,000")
+    await expect(popup).toBeInViewport({ ratio: 1 })
+  })
+})
