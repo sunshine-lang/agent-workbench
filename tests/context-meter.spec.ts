@@ -166,10 +166,13 @@ test("多步回复只算最后一次调用，思考不重复计入，刷新后�
 test("上限和菜单一致，切换模型后不沿用上一模型的百分比", async ({ page }) => {
   await openChat(page, measured)
   await page.getByRole("button", { name: /模型 示例一/ }).click()
-  const menu = page.getByRole("menu")
-  await expect(menu).toContainText("128,000")
+  const menu = page.getByRole("menu", { name: "模型与上下文" })
+  await expect(menu.getByRole("menuitem", { name: /^上下文/ })).toContainText(
+    "128K"
+  )
   await expect(menu).not.toContainText("1M")
-  await page.getByRole("menuitem", { name: /^模型/ }).hover()
+  await expect(menu).not.toContainText(/已切换模型|用量|%/)
+  await menu.getByRole("menuitem", { name: /^模型/ }).hover()
   await page.getByRole("menuitemradio", { name: "示例二" }).click()
   await page.getByLabel("上下文暂无用量").hover()
   const popup = page.getByRole("dialog", { name: "上下文用量" })
@@ -177,7 +180,36 @@ test("上限和菜单一致，切换模型后不沿用上一模型的百分比",
   await expect(popup).toContainText("已切换模型")
   await expect(popup.getByRole("progressbar")).toHaveCount(0)
   await page.getByRole("button", { name: /模型 示例二/ }).click()
-  await expect(menu).toContainText("131,072")
+  await menu.getByRole("menuitem", { name: /^上下文/ }).hover()
+  await expect(page.getByRole("menuitemradio", { name: "128K" })).toBeChecked()
+})
+
+test("新会话的用量提示只显示在上下文圆圈中", async ({ page }) => {
+  await openChat(page)
+  await page.getByRole("button", { name: /模型 示例一/ }).click()
+  const menu = page.getByRole("menu", { name: "模型与上下文" })
+  await expect(menu.getByRole("menuitem", { name: /^上下文/ })).toBeVisible()
+  await expect(menu).not.toContainText("用量")
+  await expect(menu.getByRole("progressbar")).toHaveCount(0)
+  await page.keyboard.press("Escape")
+  await page.getByLabel("上下文暂无用量").hover()
+  const popup = page.getByRole("dialog", { name: "上下文用量" })
+  await expect(popup).toContainText("模型返回用量后")
+})
+
+test("没有模型信息的旧对话不会随列表切换模型或沿用用量", async ({ page }) => {
+  await openChat(page, counts)
+  await page.getByRole("button", { name: /本地工作台/ }).click()
+  await page.getByRole("button", { name: "移除 示例一" }).click()
+  await page.keyboard.press("Escape")
+  const reselect = page.getByRole("button", { name: /模型 请重新选择模型/ })
+  await expect(reselect).toBeVisible()
+  await page.reload()
+  await reselect.click()
+  await page.getByRole("menuitem", { name: /^模型/ }).hover()
+  await page.getByRole("menuitemradio", { name: "示例二" }).click()
+  await expect(page.getByRole("button", { name: /模型 示例二/ })).toBeVisible()
+  await expect(page.getByLabel("上下文暂无用量")).toBeVisible()
 })
 
 test("最新回复没有统计时，不借用上一条的用量", async ({ page }) => {

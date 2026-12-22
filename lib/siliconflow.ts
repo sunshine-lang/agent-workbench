@@ -1,6 +1,6 @@
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible"
 
-import { type ThinkingMode } from "@/lib/models"
+import { getModelProfile, type ThinkingMode } from "@/lib/models"
 
 const BUDGET_BY_MODE: Record<ThinkingMode, number> = {
   low: 2048,
@@ -9,20 +9,24 @@ const BUDGET_BY_MODE: Record<ThinkingMode, number> = {
   xhigh: 16384,
 }
 
-function makeProvider(mode: ThinkingMode) {
+function makeProvider(mode?: ThinkingMode) {
   return createOpenAICompatible({
     name: "siliconflow",
     baseURL: "https://api.siliconflow.cn/v1",
     apiKey: process.env.SILICONFLOW_API_KEY,
-    transformRequestBody: (body) => ({
-      ...body,
-      enable_thinking: true,
-      thinking_budget: BUDGET_BY_MODE[mode],
-    }),
+    transformRequestBody: (body) =>
+      mode
+        ? {
+            ...body,
+            enable_thinking: true,
+            thinking_budget: BUDGET_BY_MODE[mode],
+          }
+        : body,
   })
 }
 
-const providers: Record<ThinkingMode, ReturnType<typeof makeProvider>> = {
+const providers = {
+  plain: makeProvider(),
   low: makeProvider("low"),
   medium: makeProvider("medium"),
   high: makeProvider("high"),
@@ -31,5 +35,7 @@ const providers: Record<ThinkingMode, ReturnType<typeof makeProvider>> = {
 
 export const siliconflow = {
   chat: (modelId: string, thinkingMode: ThinkingMode = "medium") =>
-    providers[thinkingMode].chatModel(modelId),
+    providers[
+      getModelProfile(modelId).thinking ? thinkingMode : "plain"
+    ].chatModel(modelId),
 }

@@ -14,6 +14,7 @@ export const LEGACY_KEY = "chat-sessions-v1"
 const sessionSchema = z.object({
   id: z.string().min(1),
   title: z.string(),
+  modelId: z.string().min(1).optional(),
   customTitle: z.boolean().optional(),
   pinned: z.boolean().optional(),
   pinnedAt: z.number().optional(),
@@ -35,8 +36,16 @@ export type StoredSession = z.infer<typeof sessionSchema>
 export type Session = ReturnType<typeof withDraft>
 
 export function withDraft(s: StoredSession) {
+  // A previous reply can identify the model even if the last request failed.
+  const lastModel =
+    s.modelId ??
+    s.messages.findLast(
+      (message) =>
+        message.role === "assistant" && message.metadata?.usage?.modelId
+    )?.metadata?.usage?.modelId
   return {
     ...s,
+    modelId: typeof lastModel === "string" && lastModel ? lastModel : undefined,
     pinnedAt: s.pinned && s.pinnedAt === undefined ? s.updatedAt : s.pinnedAt,
     draft: createSessionDraft(),
   }
@@ -45,9 +54,9 @@ export function withDraft(s: StoredSession) {
 // Keep the v1 JSON format. Whitelist fields so a draft (including unsent
 // attachments and its subscriptions) never reaches structuredClone or a backup.
 export function storedSession(session: StoredSession): StoredSession {
-  const { id, title, updatedAt, customTitle, pinned, pinnedAt, messages } =
+  const { id, title, modelId, updatedAt, customTitle, pinned, pinnedAt, messages } =
     session
-  return { id, title, updatedAt, customTitle, pinned, pinnedAt, messages }
+  return { id, title, modelId, updatedAt, customTitle, pinned, pinnedAt, messages }
 }
 
 export function parseSessions(json: string): StoredSession[] {

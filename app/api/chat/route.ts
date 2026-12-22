@@ -12,7 +12,10 @@ import { formatChatErrorMessage } from "@/lib/chat-errors"
 import {
   estimateTokens,
   fitMessagesToBudget,
+  outputTokenBudget,
 } from "@/lib/context-budget"
+import { modelWindow } from "@/lib/model-windows"
+import { getSiliconFlowWindows } from "@/lib/siliconflow-catalog"
 import { siliconflow } from "@/lib/siliconflow"
 import {
   getContextLimit,
@@ -29,8 +32,6 @@ import { getTools, type ChatUIMessage } from "@/tools"
 import { fileHistoryTools } from "@/tools/workspace"
 
 export const maxDuration = 120
-
-const MAX_OUTPUT_TOKENS = 16384
 
 // The SDK signs the exact tool name, call ID and inputs on this local server.
 const approvalSecret = randomBytes(32)
@@ -125,9 +126,12 @@ export async function POST(req: Request) {
   const thinkingMode = normalizeThinkingMode(
     (body as { thinkingMode?: unknown })?.thinkingMode
   )
+  // Resolve capacity independently of the client, including for restored chats.
+  const windows = modelId.includes("/") ? await getSiliconFlowWindows() : undefined
   const sendLimit = getContextLimit(
     modelId,
-    (body as { contextBudget?: unknown })?.contextBudget
+    (body as { contextBudget?: unknown })?.contextBudget,
+    modelWindow(modelId, windows)
   )
   const fitted = fitMessagesToBudget(
     messages,
@@ -164,7 +168,7 @@ export async function POST(req: Request) {
     // Approved edits in the same step may target the same file.
     toolCallConcurrency: permissionMode === "ask" ? 1 : undefined,
     stopWhen: isStepCount(8),
-    maxOutputTokens: MAX_OUTPUT_TOKENS,
+    maxOutputTokens: outputTokenBudget(sendLimit),
     abortSignal: req.signal,
   })
 

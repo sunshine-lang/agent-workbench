@@ -1,5 +1,10 @@
-const OUTPUT_RESERVE = 16_384
 const PROMPT_RESERVE = 2_000
+
+// Preserve the existing reserve for 32K and larger windows. For smaller
+// presets a fixed 16K reserve can consume all available input space.
+export function outputTokenBudget(sendLimit: number) {
+  return sendLimit >= 32_000 ? 16_384 : Math.max(1, Math.floor(sendLimit / 2))
+}
 
 export interface CompactableMessage {
   role: string
@@ -20,7 +25,8 @@ export function estimateTokens(text: string) {
 }
 
 function inputTokenBudget(sendLimit: number, extraTokens: number) {
-  const room = sendLimit - OUTPUT_RESERVE - PROMPT_RESERVE - extraTokens
+  const room =
+    sendLimit - outputTokenBudget(sendLimit) - PROMPT_RESERVE - extraTokens
   return Math.max(1_500, room)
 }
 

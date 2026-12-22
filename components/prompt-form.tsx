@@ -18,10 +18,7 @@ import {
 } from "lucide-react"
 
 import {
-  DEFAULT_CONTEXT_BUDGET,
-  getContextLimit,
   type ContextBudget,
-  type GatewayModel,
   type ThinkingMode,
 } from "@/lib/models"
 import {
@@ -31,7 +28,7 @@ import {
 import { type LocalAttachment, type SessionDraft } from "@/lib/session-draft"
 import { type ChatUsageMetadata } from "@/tools"
 import { ContextMeter } from "@/components/context-meter"
-import { ModelSelect } from "@/components/model-select"
+import { ModelSelect, type ModelPickerProps } from "@/components/model-select"
 import {
   Attachment,
   AttachmentAction,
@@ -140,12 +137,10 @@ function readFileAsText(file: File): Promise<string> {
 }
 
 export function PromptForm({
-  models,
-  model,
-  onModelChange,
-  thinkingMode = "medium",
+  modelPicker,
+  thinkingMode,
   onThinkingModeChange,
-  contextBudget = DEFAULT_CONTEXT_BUDGET,
+  contextBudget,
   onContextBudgetChange,
   permissionMode = "assist",
   onPermissionModeChange,
@@ -159,13 +154,11 @@ export function PromptForm({
   onSubmit,
   onStop,
 }: {
-  models: GatewayModel[]
-  model: string
-  onModelChange: (model: string) => void
-  thinkingMode?: ThinkingMode
-  onThinkingModeChange?: (mode: ThinkingMode) => void
-  contextBudget?: ContextBudget
-  onContextBudgetChange?: (budget: ContextBudget) => void
+  modelPicker: ModelPickerProps
+  thinkingMode: ThinkingMode
+  onThinkingModeChange: (mode: ThinkingMode) => void
+  contextBudget: ContextBudget
+  onContextBudgetChange: (budget: ContextBudget) => void
   permissionMode?: PermissionMode
   onPermissionModeChange?: (mode: PermissionMode) => void
   planMode?: boolean
@@ -348,7 +341,7 @@ export function PromptForm({
     !isBusy &&
     !waitingForDecision &&
     pendingReads === 0 &&
-    model.trim().length > 0 &&
+    !!modelPicker.current?.id &&
     (input.trim().length > 0 || localAttachments.length > 0)
 
   function handleSubmit(event?: React.FormEvent) {
@@ -693,7 +686,7 @@ export function PromptForm({
                 ) : (
                   <ShieldCheckIcon className="size-3.5" />
                 )}
-                <span>{permission.label}</span>
+                <span className="max-sm:sr-only">{permission.label}</span>
                 <ChevronDownIcon className="size-3 opacity-70" />
               </DropdownMenuTrigger>
               <DropdownMenuContent
@@ -743,18 +736,16 @@ export function PromptForm({
             </DropdownMenu>
 
             {/* Right: Context ring + Model/Thinking + Circular Send */}
-            <div className="ml-auto flex items-center gap-0.5">
-              {model && (
+            <div className="ml-auto flex min-w-0 items-center gap-0.5">
+              {modelPicker.current && (
                 <ContextMeter
                   usage={contextUsage}
-                  modelId={model}
-                  limit={getContextLimit(model, contextBudget)}
+                  model={modelPicker.current}
+                  limit={contextBudget}
                 />
               )}
               <ModelSelect
-                models={models}
-                value={model}
-                onValueChange={onModelChange}
+                {...modelPicker}
                 thinkingMode={thinkingMode}
                 onThinkingModeChange={onThinkingModeChange}
                 contextBudget={contextBudget}
