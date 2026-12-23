@@ -1,3 +1,4 @@
+import { connected } from "./provider-fixture"
 import { expect, test, type Page } from "@playwright/test"
 
 import { getContextLimit } from "../lib/models"
@@ -55,8 +56,7 @@ async function openSettings(page: Page) {
 test.beforeEach(async ({ page }) => {
   await page.route("**/api/**", (route) => {
     const path = new URL(route.request().url()).pathname
-    if (path === "/api/models")
-      return route.fulfill({ json: { configured: true, connected: true } })
+    if (path === "/api/models") return route.fulfill({ json: connected })
     if (path === "/api/workspace") return route.fulfill({ json: { files: [] } })
     return route.abort()
   })
@@ -178,8 +178,7 @@ test("服务端返回的新规格立即替换旧档位，圆圈和发送保持�
     await ready
     return route.fulfill({
       json: {
-        configured: true,
-        connected: true,
+        ...connected,
         contextWindows: { [deep.id.toLowerCase()]: 202752 },
       },
     })
@@ -294,11 +293,16 @@ test("移除会话正在使用的模型后，必须重选才能发送", async ({
 test("从服务列表添加模型后，保持原选择，支持键盘打开子菜单", async ({
   page,
 }) => {
-  const added = { id: "Example/New", name: "新模型", contextWindow: 524288 }
+  const added = {
+    id: "Example/New",
+    name: "新模型",
+    provider: "siliconflow",
+    contextWindow: 524288,
+  }
   await page.route("**/api/models?fetch=1", (route) =>
     route.fulfill({
       json: {
-        connected: true,
+        ...connected,
         models: [added],
         contextWindows: { "example/new": 524288 },
       },

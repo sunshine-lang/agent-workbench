@@ -1,4 +1,10 @@
-import { type GatewayModel } from "@/lib/models"
+import { savePreference } from "@/lib/preferences"
+import { isProviderId, modelKey } from "@/lib/provider-types"
+import {
+  isModelAllowed,
+  validCustomWindow,
+  type GatewayModel,
+} from "@/lib/models"
 import { normalizePermissionMode, type PermissionMode } from "@/lib/permissions"
 
 export interface WorkbenchSettings {
@@ -43,13 +49,22 @@ export function loadSettings(): WorkbenchSettings {
         ? parsed.customModels.flatMap((model) => {
             if (
               typeof model?.id !== "string" ||
-              model.id.trim().length === 0 ||
+              !isModelAllowed(model.id) ||
+              (model.provider !== undefined && !isProviderId(model.provider)) ||
               typeof model?.name !== "string"
             ) {
               return []
             }
             return [
-              { id: model.id, name: model.name, pinned: model.pinned === true },
+              {
+                id: model.id,
+                name: model.name,
+                provider: model.provider ?? "siliconflow",
+                pinned: model.pinned === true,
+                customWindow: validCustomWindow(model.customWindow)
+                  ? model.customWindow
+                  : undefined,
+              },
             ]
           })
         : [],
@@ -67,17 +82,26 @@ export function loadSettings(): WorkbenchSettings {
 
 export function saveSettings(settings: WorkbenchSettings) {
   if (typeof window === "undefined") return
-  savePreference(SETTINGS_STORAGE_KEY, JSON.stringify(settings))
-}
-
-// Browser preferences are optional. A full localStorage must not interrupt
-// saving conversation history to IndexedDB.
-export function savePreference(key: string, value: string) {
-  try {
-    localStorage.setItem(key, value)
-  } catch {
-    // The in-memory setting still works for the current tab.
-  }
+  const { userName, customModels, defaultModelId, permissionMode, planMode } =
+    settings
+  savePreference(
+    SETTINGS_STORAGE_KEY,
+    JSON.stringify({
+      userName,
+      defaultModelId,
+      permissionMode,
+      planMode,
+      customModels: customModels.map(
+        ({ id, name, provider, pinned, customWindow }) => ({
+          id,
+          name,
+          provider,
+          pinned,
+          customWindow,
+        })
+      ),
+    })
+  )
 }
 
 export function getEffectiveModels(
@@ -85,15 +109,16 @@ export function getEffectiveModels(
 ): GatewayModel[] {
   const seen = new Set<string>()
   return settings.customModels.filter((model) => {
-    if (seen.has(model.id)) return false
-    seen.add(model.id)
+    const key = modelKey(model)
+    if (seen.has(key)) return false
+    seen.add(key)
     return true
   })
 }
 
 export function getDefaultModelId(settings: WorkbenchSettings) {
   const { customModels, defaultModelId } = settings
-  return customModels.some((m) => m.id === defaultModelId)
+  return customModels.some((m) => modelKey(m) === defaultModelId)
     ? defaultModelId
-    : customModels[0]?.id
+    : customModels[0] && modelKey(customModels[0])
 }

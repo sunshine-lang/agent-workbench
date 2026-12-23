@@ -3,6 +3,7 @@
 import { Popover } from "@base-ui/react/popover"
 
 import { type GatewayModel } from "@/lib/models"
+import { modelKey } from "@/lib/provider-types"
 import { type ChatUsageMetadata } from "@/tools"
 import { Button } from "@/components/ui/button"
 import { Progress } from "@/components/ui/progress"
@@ -19,7 +20,7 @@ export function ContextMeter({
   model: GatewayModel
   limit: number
 }) {
-  const switched = !!usage?.modelId && usage.modelId !== model.id
+  const switched = !!usage?.modelId && usage.modelId !== modelKey(model)
   const input = usage?.input ?? 0
   const output = usage?.output ?? 0
   const reasoning = usage?.reasoning ?? 0
@@ -148,12 +149,21 @@ export function ContextMeter({
                 <span>{tokens.format(limit)} tokens</span>
               </div>
             )}
-            {model.contextWindow && model.contextWindow !== limit && (
+            {model.officialWindow && model.officialWindow !== limit && (
               <div className="flex justify-between gap-2 border-t pt-2 text-xs">
                 <span className="text-muted-foreground">模型上限</span>
-                <span>{tokens.format(model.contextWindow)} tokens</span>
+                <span>{tokens.format(model.officialWindow)} tokens</span>
               </div>
             )}
+            {model.customWindow &&
+              model.contextWindow &&
+              model.contextWindow !== limit &&
+              model.contextWindow !== model.officialWindow && (
+                <div className="flex justify-between gap-2 text-xs">
+                  <span className="text-muted-foreground">自定义上限</span>
+                  <span>{tokens.format(model.contextWindow)} tokens</span>
+                </div>
+              )}
             <Popover.Description className="text-xs leading-relaxed text-muted-foreground">
               {!hasUsage
                 ? switched

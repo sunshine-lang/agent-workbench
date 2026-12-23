@@ -10,7 +10,7 @@
 
 1. [输入框](../components/prompt-form.tsx)收集消息和附件。[聊天组件](../components/chat.tsx)把当前会话、模型、权限、计划模式和预算发给 `POST /api/chat`。
 2. [聊天路由](../app/api/chat/route.ts)检查模型 ID 的格式，按[工具注册表](../tools/index.ts)选择可用工具，校验消息，把本轮引用的文本加入系统提示。开启计划模式时，模型拿不到 `edit_file`。
-3. [上下文处理](../lib/context-budget.ts)按预算保留最近的消息，从更早的消息中摘取文本和工具信息作为摘要。路由调用 [SiliconFlow 客户端](../lib/siliconflow.ts)，开始流式生成。
+3. [上下文处理](../lib/context-budget.ts)按预算保留最近的消息，从更早的消息中摘取文本和工具信息作为摘要。路由调用 [模型客户端](../lib/siliconflow.ts)，开始流式生成。
 4. 选择「请求批准」时，聊天路由通过 AI SDK 的 `toolApproval` 暂停文件操作。[审批卡片](../components/approval-card.tsx)展示本次改动，聊天组件用 `addToolApprovalResponse` 提交决定。拒绝的操作不会执行。
 5. [`edit_file` 的实现](../tools/workspace.ts)接收相对路径和一组 `oldText`、`newText`。[文件模块](../lib/workspace-fs.ts)检查路径，按顺序替换文本，保存改动前的内容并写回文件。[差异计算](../lib/diff.ts)给出增删行。
 6. [消息组件](../components/chat-message.tsx)识别 `tool-edit_file`。[文件变更行](../components/parts/file-change-row.tsx)显示文件名和增删行数。点击文件名后，[工作台](../components/workspace.tsx)打开[工作区面板](../components/workspace-panel.tsx)，通过[文件接口](../app/api/workspace/route.ts)读取内容和上一个版本。
@@ -48,7 +48,9 @@
 - [备份导入](../lib/session-backup.ts)在浏览器里复用 AI SDK 消息校验和[工具参数、结果结构](../tools/tool-schemas.ts)。新工具需要在导入校验中注册结构，勿把服务端执行代码引入浏览器。
 - 打开长对话时，[聊天组件](../components/chat.tsx)先显示最近 30 条消息，向上翻到顶部再补 30 条。浏览器仍保留完整历史。发送时，[服务端](../lib/context-budget.ts)按模型能接收的长度，从新到旧选出能放下的原文，较早的内容会压缩成摘要。
 - [初始设置](../lib/settings.ts)的模型列表为空。用户在[模型设置](../components/settings-dialog.tsx)里添加模型后才能选择。服务端校验 ID 格式，可用性和工具调用能力取决于所选模型。
-- [思考档位](../lib/siliconflow.ts)从低到极高，对应请求中的 `thinking_budget` 为 2,048、4,096、8,192、16,384 token。模型是否支持这些参数由服务商决定。
+- [模型标识](../lib/provider-types.ts)保留硅基流动的原始 ID。其他厂商用 `厂商|模型ID` 区分同名模型。选中的模型、默认模型、用量记录和思考及上下文偏好均按这个标识关联。发送时分开传递厂商与原始模型 ID。服务端从[厂商配置](../lib/providers.ts)取得地址、密钥和思考参数模式。
+- [模型客户端](../lib/siliconflow.ts)复用 AI SDK 的 OpenAI 与 OpenAI Compatible 适配器。硅基流动沿用四档思考预算。支持推理强度的 OpenAI 模型发送对应的推理参数，极高映射为高。自定义网关可选择参数格式，默认不传。
+- [模型列表](../lib/provider-models.ts)识别 `context_length`、`context_window`、`contextWindow`、`max_model_len`，按厂商与地址缓存窗口数据。手填上限保存在当前浏览器，支持 4,096 到 10,000,000 token 的整数，K 和 M 分别按 1,000 和 1,000,000 换算。已知官方窗口时，服务端取其与手填上限中的较小值。
 - 硅基流动的 `/v1/models` 提供可用模型 ID。[服务端](../lib/siliconflow-catalog.ts)另从[公开模型广场](https://cloud.siliconflow.cn/open/models?types=chat)读取每个型号的 `contextLen`，该请求不带密钥或对话内容。规格缓存 6 小时。若页面结构变化或网络不可用，先沿用最近的有效结果，再查[本地规格表](../lib/model-windows.ts)。没有明确规格的模型会标注“预估”。
 - [模型菜单](../components/model-select.tsx)和[聊天路由](../app/api/chat/route.ts)按[同一规则](../lib/models.ts)生成和校验档位。选项按模型分别保存在浏览器中。百万级窗口沿用 300K、600K、1M 三档，1M 档的工作台预算为 1,000,000 token。用量圈按所选预算计算占比，模型实际容量与预算不同时另行显示。
 - [用量圈](../components/context-meter.tsx)显示最近一次模型调用的用量。服务端用 AI SDK 的 `messageMetadata` 保存模型、当次上限和用量。一个回复调用多次模型时只取最后一步，输出已含思考。旧记录缺少上限时标记为估算，未返回用量或换了模型时不显示百分比。

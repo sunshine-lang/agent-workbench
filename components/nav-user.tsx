@@ -7,15 +7,7 @@ import { cn } from "@/lib/utils"
 
 export type SettingsTab = "models" | "security" | "appearance"
 
-export interface ApiStatus {
-  loading: boolean
-  configured: boolean
-  connected: boolean
-  provider: string
-  baseURL: string
-  workspaceRoot: string
-  error?: string
-}
+export type ApiStatus = import("@/hooks/use-providers").ApiStatus
 
 export function NavUser({
   userName,
@@ -36,7 +28,7 @@ export function NavUser({
       ? `${apiStatus.provider} · 已连接`
       : apiStatus.configured
         ? `${apiStatus.provider} · 连接异常`
-        : "未配置 API Key"
+        : `${apiStatus.provider} · 未配置`
 
   const dotClass = apiStatus.loading
     ? "bg-amber-500"

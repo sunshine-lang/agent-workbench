@@ -8,17 +8,19 @@ import {
   validateUIMessages,
 } from "ai"
 
-import { formatChatErrorMessage } from "@/lib/chat-errors"
 import {
   estimateTokens,
   fitMessagesToBudget,
   outputTokenBudget,
 } from "@/lib/context-budget"
-import { modelWindow } from "@/lib/model-windows"
-import { getSiliconFlowWindows } from "@/lib/siliconflow-catalog"
-import { siliconflow } from "@/lib/siliconflow"
+import { isProviderId, modelKey } from "@/lib/provider-types"
+import { resolveProvider, providerError } from "@/lib/providers"
+import { providerWindow } from "@/lib/provider-models"
+import { modelClient } from "@/lib/siliconflow"
 import {
   getContextLimit,
+  effectiveWindow,
+  validCustomWindow,
   isModelAllowed,
   normalizeThinkingMode,
 } from "@/lib/models"
@@ -36,7 +38,7 @@ export const maxDuration = 120
 // The SDK signs the exact tool name, call ID and inputs on this local server.
 const approvalSecret = randomBytes(32)
 
-// This endpoint is public and spends SiliconFlow (and Tavily, when search runs)
+// This endpoint is public and spends model provider (and Tavily, when search runs)
 // credits on every request. See the README before exposing it beyond this machine.
 export async function POST(req: Request) {
   let body: unknown
@@ -47,6 +49,14 @@ export async function POST(req: Request) {
   }
 
   const model = (body as { model?: unknown })?.model
+  const requestedProvider = (body as { provider?: unknown })?.provider
+  const providerId =
+    requestedProvider === undefined ? "siliconflow" : requestedProvider
+  if (!isProviderId(providerId))
+    return Response.json({ error: "未知的模型厂商。" }, { status: 400 })
+  const customWindow = (body as { customWindow?: unknown })?.customWindow
+  if (customWindow !== undefined && !validCustomWindow(customWindow))
+    return Response.json({ error: "自定义上下文上限无效。" }, { status: 400 })
   const modelId = typeof model === "string" ? model.trim() : ""
 
   if (!isModelAllowed(modelId)) {
@@ -117,7 +127,9 @@ export async function POST(req: Request) {
       file.content.length > 64_000
         ? `${file.content.slice(0, 64_000)}\n...(truncated)`
         : file.content
-    snippets.push(`### ${file.name} (uploaded attachment)\n\`\`\`\n${content}\n\`\`\``)
+    snippets.push(
+      `### ${file.name} (uploaded attachment)\n\`\`\`\n${content}\n\`\`\``
+    )
   }
   if (snippets.length > 0) {
     contextSection = `\n\nThe user attached the following files for context:\n\n${snippets.join("\n\n")}`
@@ -127,11 +139,20 @@ export async function POST(req: Request) {
     (body as { thinkingMode?: unknown })?.thinkingMode
   )
   // Resolve capacity independently of the client, including for restored chats.
-  const windows = modelId.includes("/") ? await getSiliconFlowWindows() : undefined
+  let client
+  let officialWindow
+  try {
+    const provider = await resolveProvider(providerId)
+    client = modelClient.chat(provider, modelId, thinkingMode)
+    officialWindow = await providerWindow(provider, modelId)
+  } catch (error) {
+    return providerError(error)
+  }
+  const key = modelKey({ id: modelId, provider: providerId })
   const sendLimit = getContextLimit(
-    modelId,
+    key,
     (body as { contextBudget?: unknown })?.contextBudget,
-    modelWindow(modelId, windows)
+    effectiveWindow(officialWindow, customWindow)
   )
   const fitted = fitMessagesToBudget(
     messages,
@@ -148,9 +169,11 @@ export async function POST(req: Request) {
     )
   )
   const result = streamText({
-    model: siliconflow.chat(modelId, thinkingMode),
+    ...client,
+    onError: () => {},
+    onWarning: () => {},
     system:
-      "You are an AI workbench assistant. You have access to a local workspace/ folder via list_files, read_file, edit_file, write_file, delete_file, and run_command, and to web_search for public web search. Pass paths relative to workspace/ (e.g. \"todo.html\", not \"workspace/todo.html\"). When modifying an existing file, ALWAYS prefer edit_file (search-and-replace) over write_file so edits are fast and never truncated; use write_file only when creating new files or replacing small files completely. Prefer web_search over shell commands when you need information from the internet. Always reply in the user's language." +
+      'You are an AI workbench assistant. You have access to a local workspace/ folder via list_files, read_file, edit_file, write_file, delete_file, and run_command, and to web_search for public web search. Pass paths relative to workspace/ (e.g. "todo.html", not "workspace/todo.html"). When modifying an existing file, ALWAYS prefer edit_file (search-and-replace) over write_file so edits are fast and never truncated; use write_file only when creating new files or replacing small files completely. Prefer web_search over shell commands when you need information from the internet. Always reply in the user\'s language.' +
       permissionSystemNote(permissionMode) +
       (planMode ? PLAN_MODE_NOTE : "") +
       contextSection +
@@ -220,7 +243,7 @@ export async function POST(req: Request) {
         const output = usage.outputTokens ?? 0
         return {
           usage: {
-            modelId,
+            modelId: key,
             limit: sendLimit,
             input,
             output,
@@ -231,10 +254,7 @@ export async function POST(req: Request) {
       },
       // Only rewrite the chat stream error. Tool failures keep their own text.
       redactToolErrors: false,
-      onError: (err) => {
-        console.error("[chat stream error]", err)
-        return formatChatErrorMessage(err)
-      },
+      onError: () => "模型请求失败，请检查厂商、密钥、网络或模型权限。",
     }),
   })
 }

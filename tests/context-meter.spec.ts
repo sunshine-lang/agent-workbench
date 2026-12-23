@@ -1,3 +1,4 @@
+import { connected } from "./provider-fixture"
 import { mock } from "node:test"
 import { expect, test, type Page } from "@playwright/test"
 import { convertArrayToReadableStream, MockLanguageModelV4 } from "ai/test"
@@ -5,7 +6,7 @@ import { convertArrayToReadableStream, MockLanguageModelV4 } from "ai/test"
 import { POST } from "../app/api/chat/route"
 import { getContextLimit } from "../lib/models"
 import { readBackup } from "../lib/session-backup"
-import { siliconflow } from "../lib/siliconflow"
+import { modelClient } from "../lib/siliconflow"
 import type { ChatUsageMetadata } from "../tools"
 import { readFileTool } from "../tools/workspace"
 
@@ -55,8 +56,7 @@ async function openChat(
   await page.route("**/api/**", async (route) => {
     const req = route.request()
     const pathname = new URL(req.url()).pathname
-    if (pathname === "/api/models")
-      return route.fulfill({ json: { configured: true, connected: true } })
+    if (pathname === "/api/models") return route.fulfill({ json: connected })
     if (pathname === "/api/workspace")
       return route.fulfill({ json: { files: [] } })
     if (pathname !== "/api/chat" || !allowMockChat) return route.abort()
@@ -133,7 +133,7 @@ test("多步回复只算最后一次调用，思考不重复计入，刷新后�
       }
     },
   })
-  mock.method(siliconflow, "chat", () => model)
+  mock.method(modelClient, "chat", () => ({ model }))
   mock.method(readFileTool, "execute", async () => ({
     path: "demo.md",
     content: "A",

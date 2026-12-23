@@ -2,7 +2,7 @@ import { mock } from "node:test"
 import { expect, test } from "@playwright/test"
 import { convertArrayToReadableStream, MockLanguageModelV4 } from "ai/test"
 import { POST } from "../app/api/chat/route"
-import { siliconflow } from "../lib/siliconflow"
+import { modelClient } from "../lib/siliconflow"
 import {
   createWindowCatalog,
   parseModelWindows,
@@ -104,7 +104,7 @@ test("发送时使用服务端目录的真实窗口，不接受客户端伪造�
       ]),
     }),
   })
-  const chat = mock.method(siliconflow, "chat", () => model)
+  const chat = mock.method(modelClient, "chat", () => ({ model }))
   try {
     const response = await POST(
       new Request("http://localhost/api/chat", {

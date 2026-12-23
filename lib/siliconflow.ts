@@ -1,6 +1,9 @@
+import { createOpenAI } from "@ai-sdk/openai"
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible"
 
-import { getModelProfile, type ThinkingMode } from "@/lib/models"
+import { supportsThinking, type ThinkingMode } from "@/lib/models"
+import { providerFetch, ProviderInputError } from "@/lib/provider-url"
+import type { ResolvedProvider } from "@/lib/providers"
 
 const BUDGET_BY_MODE: Record<ThinkingMode, number> = {
   low: 2048,
@@ -9,33 +12,50 @@ const BUDGET_BY_MODE: Record<ThinkingMode, number> = {
   xhigh: 16384,
 }
 
-function makeProvider(mode?: ThinkingMode) {
+function compatible(
+  provider: ResolvedProvider,
+  id: string,
+  mode: ThinkingMode
+) {
+  const { apiKey, baseURL, thinkingStyle } = provider
+  const thinking = supportsThinking(id, thinkingStyle, provider.id)
   return createOpenAICompatible({
-    name: "siliconflow",
-    baseURL: "https://api.siliconflow.cn/v1",
-    apiKey: process.env.SILICONFLOW_API_KEY,
-    transformRequestBody: (body) =>
-      mode
-        ? {
-            ...body,
-            enable_thinking: true,
-            thinking_budget: BUDGET_BY_MODE[mode],
-          }
-        : body,
-  })
+    name: provider.id,
+    baseURL,
+    apiKey: apiKey || undefined,
+    fetch: providerFetch(provider),
+    includeUsage: true,
+    transformRequestBody: (body) => {
+      if (!thinking) return body
+      if (thinkingStyle === "siliconflow_budget")
+        return {
+          ...body,
+          enable_thinking: true,
+          thinking_budget: BUDGET_BY_MODE[mode],
+        }
+      return { ...body, reasoning_effort: mode === "xhigh" ? "high" : mode }
+    },
+  }).chatModel(id)
 }
 
-const providers = {
-  plain: makeProvider(),
-  low: makeProvider("low"),
-  medium: makeProvider("medium"),
-  high: makeProvider("high"),
-  xhigh: makeProvider("xhigh"),
-}
-
-export const siliconflow = {
-  chat: (modelId: string, thinkingMode: ThinkingMode = "medium") =>
-    providers[
-      getModelProfile(modelId).thinking ? thinkingMode : "plain"
-    ].chatModel(modelId),
+export const modelClient = {
+  chat(provider: ResolvedProvider, id: string, mode: ThinkingMode) {
+    if (!provider.configured)
+      throw new ProviderInputError("请先在设置里配置 " + provider.name + "。")
+    if (provider.id === "openai") {
+      const model = createOpenAI({
+        apiKey: provider.apiKey,
+        baseURL: provider.baseURL,
+        fetch: providerFetch(provider),
+      }).chat(id)
+      const reasoningEffort = mode === "xhigh" ? "high" : mode
+      return {
+        model,
+        providerOptions: supportsThinking(id, provider.thinkingStyle)
+          ? { openai: { reasoningEffort } }
+          : undefined,
+      }
+    }
+    return { model: compatible(provider, id, mode) }
+  },
 }

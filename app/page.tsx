@@ -3,9 +3,8 @@ import type { Metadata } from "next"
 import { Workspace } from "@/components/workspace"
 
 export const metadata: Metadata = {
-  title: "Chat",
-  description:
-    "A chatbot template built using shadcn/ui, shadcn/react and shadcn/typeset, powered by the Vercel AI Gateway.",
+  title: "Agent Workbench",
+  description: "在本地工作台中选择模型、管理对话和工作区文件。",
 }
 
 export default function Page() {

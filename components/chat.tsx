@@ -8,6 +8,7 @@ import {
 } from "ai"
 
 import { commandApprovalReason } from "@/lib/command-policy"
+import { modelKey } from "@/lib/provider-types"
 import {
   loadContextBudget,
   loadThinkingMode,
@@ -97,9 +98,9 @@ export function Chat({
 }) {
   // Only legacy sessions can fall back to the first model. When the saved
   // selection was removed, require a new choice before sending anything.
-  const { models, value = models[0]?.id } = modelPicker
-  const selectedModel = models.find((m) => m.id === value)
-  const resolvedModel = selectedModel?.id ?? ""
+  const { models, value } = modelPicker
+  const selectedModel = value ? models.find((m) => modelKey(m) === value) : models[0]
+  const resolvedModel = selectedModel ? modelKey(selectedModel) : ""
   const contextWindow = selectedModel?.contextWindow
   const [preferences, setPreferences] = React.useState(() =>
     modelPreferences(resolvedModel, contextWindow)
@@ -215,7 +216,9 @@ export function Chat({
   const contextUsage = usage?.modelId || !modelPicker.value ? usage : undefined
 
   const requestBody = {
-    model: resolvedModel,
+    model: selectedModel?.id,
+    provider: selectedModel?.provider ?? "siliconflow",
+    customWindow: selectedModel?.customWindow,
     permissionMode,
     ...(planMode ? { planMode: true } : {}),
     thinkingMode,
@@ -305,16 +308,20 @@ export function Chat({
         <div className="flex flex-1 items-center justify-center p-6">
           <Empty>
             <EmptyHeader>
-              <EmptyTitle>What can I help with?</EmptyTitle>
+              <EmptyTitle>今天想做什么？</EmptyTitle>
               <EmptyDescription>
-                Pick a model and start chatting. Responses stream through
-                SiliconFlow.
+                {!selectedModel
+                  ? "在设置的「模型与 API」中添加或选择一个模型。"
+                  : selectedModel.configured === false
+                    ? `请先配置 ${selectedModel.providerName}，或切换到已配置的模型。`
+                    : "输入你的需求，或从下面的示例开始。"}
               </EmptyDescription>
             </EmptyHeader>
             <EmptyContent>
               <Suggestions
                 onSelect={(prompt) => {
-                  if (!resolvedModel) return onOpenModelSettings()
+                  if (!resolvedModel || selectedModel?.configured === false)
+                    return onOpenModelSettings()
                   sendMessage({ text: prompt }, { body: requestBody })
                 }}
               />
@@ -359,6 +366,7 @@ export function Chat({
                       onEdit={handleEdit}
                       onRetry={
                         resolvedModel &&
+                        selectedModel?.configured !== false &&
                         !isBusy &&
                         !waiting &&
                         message.id === lastMessage?.id
