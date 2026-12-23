@@ -15,6 +15,7 @@ const metadataSchema = z.object({
       modelId: z.string().optional(),
       limit: z.number().int().positive().optional(),
       input: z.number(),
+      cachedInput: z.number().int().nonnegative().nullish(),
       output: z.number(),
       reasoning: z.number(),
       total: z.number(),

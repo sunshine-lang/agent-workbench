@@ -90,13 +90,12 @@ test("旧设置和无效值都不能绕过工作台的模型上限", () => {
   }
 })
 
-test("多步回复只算最后一次调用，思考不重复计入，刷新后保留", async ({
-  page,
-}) => {
+async function openMultiStepReply(page: Page, lastHits?: number) {
   const model = new MockLanguageModelV4({
     doStream: async ({ prompt }) => {
       const first = prompt.at(-1)?.role === "user"
       const input = first ? 4_000 : counts.input
+      const cacheRead = first ? 1_000 : lastHits
       return {
         stream: convertArrayToReadableStream([
           ...(first
@@ -122,8 +121,8 @@ test("多步回复只算最后一次调用，思考不重复计入，刷新后�
             usage: {
               inputTokens: {
                 total: input,
-                noCache: input,
-                cacheRead: 0,
+                noCache: input - (cacheRead ?? 0),
+                cacheRead,
                 cacheWrite: 0,
               },
               outputTokens: { total: 8_000, text: 6_000, reasoning: 2_000 },
@@ -148,36 +147,71 @@ test("多步回复只算最后一次调用，思考不重复计入，刷新后�
   await meter.hover()
   expect(model.doStreamCalls).toHaveLength(2)
   const popup = page.getByRole("dialog", { name: "上下文用量" })
+  await expect(popup).toBeVisible()
+  return { meter, popup }
+}
+
+test("只用最后一步的缓存命中，缓存和思考均不重复计入，刷新后保留", async ({
+  page,
+}) => {
+  const { meter, popup } = await openMultiStepReply(page, 32_000)
   await expect(popup.getByRole("progressbar")).toHaveAttribute(
     "aria-valuenow",
     "50"
   )
   await expect(popup).toContainText("已用 64,000")
   await expect(popup).toContainText("上限 128,000")
+  await expect(popup.getByRole("term")).toHaveText([
+    "输入",
+    "其中缓存命中",
+    "输出",
+    "其中思考",
+  ])
   await expect(popup.getByRole("definition")).toHaveText([
     "56,000",
+    "32,000",
     "8,000",
     "2,000",
   ])
   await page.reload()
   await expect(meter).toBeVisible()
+  await meter.hover()
+  await expect(popup).toContainText("32,000")
+})
+
+test("最后一步没有缓存统计时不沿用上一步的命中数", async ({ page }) => {
+  const { popup } = await openMultiStepReply(page)
+  await expect(popup).toContainText("已用 64,000")
+  await expect(popup).not.toContainText("其中缓存命中")
+})
+
+test("明确报告零命中时显示 0", async ({ page }) => {
+  const { popup } = await openMultiStepReply(page, 0)
+  await expect(popup).toContainText("其中缓存命中")
+  await expect(popup.getByRole("definition")).toHaveText([
+    "56,000",
+    "0",
+    "8,000",
+    "2,000",
+  ])
 })
 
 test("上限和菜单一致，切换模型后不沿用上一模型的百分比", async ({ page }) => {
-  await openChat(page, measured)
+  await openChat(page, { ...measured, cachedInput: 32_000 })
   await page.getByRole("button", { name: /模型 示例一/ }).click()
   const menu = page.getByRole("menu", { name: "模型与上下文" })
   await expect(menu.getByRole("menuitem", { name: /^上下文/ })).toContainText(
     "128K"
   )
   await expect(menu).not.toContainText("1M")
-  await expect(menu).not.toContainText(/已切换模型|用量|%/)
+  await expect(menu).not.toContainText(/已切换模型|用量|缓存命中|%/)
   await menu.getByRole("menuitem", { name: /^模型/ }).hover()
   await page.getByRole("menuitemradio", { name: "示例二" }).click()
   await page.getByLabel("上下文暂无用量").hover()
   const popup = page.getByRole("dialog", { name: "上下文用量" })
   await expect(popup).toContainText("131,072")
   await expect(popup).toContainText("已切换模型")
+  await expect(popup).not.toContainText(/缓存命中|32,000/)
   await expect(popup.getByRole("progressbar")).toHaveCount(0)
   await page.getByRole("button", { name: /模型 示例二/ }).click()
   await menu.getByRole("menuitem", { name: /^上下文/ }).hover()
@@ -237,8 +271,14 @@ test("最新回复没有统计时，不借用上一条的用量", async ({ page 
   await expect(page.getByLabel("上下文暂无用量")).toBeVisible()
 })
 
-test("备份兼容旧用量，保留新记录的模型和生效上限", async () => {
-  for (const usage of [counts, measured]) {
+test("备份兼容旧用量，保留模型、上限和缓存命中记录", async () => {
+  for (const usage of [
+    counts,
+    measured,
+    { ...measured, cachedInput: 32_000 },
+    { ...measured, cachedInput: 0 },
+    { ...measured, cachedInput: null },
+  ]) {
     const restored = await readBackup(JSON.stringify([session(usage)]))
     expect(restored[0].messages[0].metadata?.usage).toEqual(usage)
   }
@@ -251,6 +291,7 @@ test.describe("触屏", () => {
     await page.getByRole("button", { name: "上下文已用 <1%" }).tap()
     const popup = page.getByRole("dialog", { name: "上下文用量" })
     await expect(popup).toContainText("估算")
+    await expect(popup).not.toContainText("其中缓存命中")
     await expect(popup).toContainText("上限 128,000")
     await expect(popup).toBeInViewport({ ratio: 1 })
   })

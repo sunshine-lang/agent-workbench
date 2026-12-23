@@ -3,6 +3,7 @@ import {
   convertToModelMessages,
   createUIMessageStreamResponse,
   isStepCount,
+  type LanguageModelUsage,
   streamText,
   toUIMessageStream,
   validateUIMessages,
@@ -37,6 +38,27 @@ export const maxDuration = 120
 
 // The SDK signs the exact tool name, call ID and inputs on this local server.
 const approvalSecret = randomBytes(32)
+
+function cachedInputTokens(usage: LanguageModelUsage) {
+  let count: unknown = usage.inputTokenDetails?.cacheReadTokens
+  // OpenAI adapters default missing cache counts to zero. Check the original
+  // receipt for an explicit zero or the compatible provider's alternate field.
+  if (usage.raw && (count == null || count === 0)) {
+    const details = usage.raw.prompt_tokens_details
+    const reported =
+      details && typeof details === "object" && "cached_tokens" in details
+        ? details.cached_tokens
+        : undefined
+    count = reported ?? usage.raw.prompt_cache_hit_tokens
+  }
+  // The SDK merges step metadata. Missing values must clear earlier hits.
+  return typeof count === "number" &&
+    Number.isSafeInteger(count) &&
+    count >= 0 &&
+    count <= (usage.inputTokens ?? 0)
+    ? count
+    : null
+}
 
 // This endpoint is public and spends model provider (and Tavily, when search runs)
 // credits on every request. See the README before exposing it beyond this machine.
@@ -246,6 +268,7 @@ export async function POST(req: Request) {
             modelId: key,
             limit: sendLimit,
             input,
+            cachedInput: cachedInputTokens(usage),
             output,
             reasoning: usage.outputTokenDetails?.reasoningTokens ?? 0,
             total: usage.totalTokens ?? input + output,

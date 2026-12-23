@@ -161,6 +161,24 @@ test("五个供应商都走指定的 SDK 请求，模型用量不混用，不接
   process.env.CUSTOM_OPENAI_BASE_URL = "https://gateway.example.test/v1"
   process.env.CUSTOM_OPENAI_API_KEY = apiKey("custom")
   process.env.CUSTOM_OPENAI_THINKING_STYLE = "openai_effort"
+  const cacheCases = {
+    siliconflow: {
+      fields: {
+        prompt_tokens_details: { cached_tokens: 6, cache_write_tokens: 3 },
+      },
+      expected: 6,
+    },
+    openai: {
+      fields: { prompt_tokens_details: { cached_tokens: 0 } },
+      expected: 0,
+    },
+    openrouter: { fields: {}, expected: null },
+    deepseek: { fields: { prompt_cache_hit_tokens: 7 }, expected: 7 },
+    custom: {
+      fields: { prompt_tokens_details: { cached_tokens: 500 } },
+      expected: null,
+    },
+  }
   const calls: Array<{
     url: string
     auth: string | null
@@ -183,6 +201,8 @@ test("五个供应商都走指定的 SDK 请求，模型用量不混用，不接
         })
       const body = JSON.parse(String(init?.body))
       calls.push({ url, auth, body })
+      const provider = PROVIDER_IDS.find((p) => auth === "Bearer " + apiKey(p))
+      if (!provider) throw new Error("Unexpected test provider")
       const frames = [
         {
           choices: [
@@ -196,7 +216,12 @@ test("五个供应商都走指定的 SDK 请求，模型用量不混用，不接
         { choices: [{ index: 0, delta: {}, finish_reason: "stop" }] },
         {
           choices: [],
-          usage: { prompt_tokens: 20, completion_tokens: 5, total_tokens: 25 },
+          usage: {
+            prompt_tokens: 20,
+            completion_tokens: 5,
+            total_tokens: 25,
+            ...cacheCases[provider].fields,
+          },
         },
       ]
       return new Response(
@@ -239,6 +264,8 @@ test("五个供应商都走指定的 SDK 请求，模型用量不混用，不接
     expect(res.status).toBe(200)
     expect(text).toContain("收到")
     expect(text).toContain('"limit":65536')
+    expect(text).toContain('"cachedInput":' + cacheCases[provider].expected)
+    expect(text).toContain('"total":25')
     expect(text).toContain('"modelId":"' + modelKey({ provider, id }) + '"')
     expect(text).not.toContain(apiKey(provider))
     const last = calls.at(-1)!

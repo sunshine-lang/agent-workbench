@@ -53,7 +53,7 @@
 - [模型列表](../lib/provider-models.ts)识别 `context_length`、`context_window`、`contextWindow`、`max_model_len`，按厂商与地址缓存窗口数据。手填上限保存在当前浏览器，支持 4,096 到 10,000,000 token 的整数，K 和 M 分别按 1,000 和 1,000,000 换算。已知官方窗口时，服务端取其与手填上限中的较小值。
 - 硅基流动的 `/v1/models` 提供可用模型 ID。[服务端](../lib/siliconflow-catalog.ts)另从[公开模型广场](https://cloud.siliconflow.cn/open/models?types=chat)读取每个型号的 `contextLen`，该请求不带密钥或对话内容。规格缓存 6 小时。若页面结构变化或网络不可用，先沿用最近的有效结果，再查[本地规格表](../lib/model-windows.ts)。没有明确规格的模型会标注“预估”。
 - [模型菜单](../components/model-select.tsx)和[聊天路由](../app/api/chat/route.ts)按[同一规则](../lib/models.ts)生成和校验档位。选项按模型分别保存在浏览器中。百万级窗口沿用 300K、600K、1M 三档，1M 档的工作台预算为 1,000,000 token。用量圈按所选预算计算占比，模型实际容量与预算不同时另行显示。
-- [用量圈](../components/context-meter.tsx)显示最近一次模型调用的用量。服务端用 AI SDK 的 `messageMetadata` 保存模型、当次上限和用量。一个回复调用多次模型时只取最后一步，输出已含思考。旧记录缺少上限时标记为估算，未返回用量或换了模型时不显示百分比。
+- [用量圈](../components/context-meter.tsx)显示最近一次模型调用的用量。服务端用 AI SDK 的 `messageMetadata` 保存模型、当次上限和用量。一个回复调用多次模型时只取最后一步。输入已包含缓存命中的 token，输出已包含思考 token，两项都不会重复计入总量。厂商明确返回零命中时显示 0，未提供缓存统计时隐藏该行。旧记录缺少上限时标记为估算，未返回用量或换了模型时不显示百分比。
 - [输入框](../components/prompt-form.tsx)允许一条消息引用最多 5 个工作区文件，另可上传最多 5 个本地附件。聊天路由对引用的文本和上传的文本分别处理，每份最多取 64,000 个 UTF-16 码元，按 JavaScript 字符串长度计。
 - [生成配置](../app/api/chat/route.ts)设置 `isStepCount(8)`，并传入请求的中断信号。预算达到 32,000 token 时最多预留 16,384 token 用于输出，更小的档位最多预留一半。连接断开时会通知模型端停止生成。
 

@@ -22,9 +22,10 @@ export function ContextMeter({
 }) {
   const switched = !!usage?.modelId && usage.modelId !== modelKey(model)
   const input = usage?.input ?? 0
+  const cachedInput = usage?.cachedInput
   const output = usage?.output ?? 0
   const reasoning = usage?.reasoning ?? 0
-  // Reasoning is included in output. A multi-step turn reports its last step.
+  // Input includes cache hits, output includes reasoning. Count each only once.
   const used = Math.max(usage?.total ?? 0, input + output)
   const hasUsage = !switched && used > 0 && limit > 0
   const percent = hasUsage ? Math.min(100, (used / limit) * 100) : 0
@@ -129,6 +130,16 @@ export function ContextMeter({
                 <dl className="grid grid-cols-[1fr_auto] gap-x-3 gap-y-1 border-t pt-3 text-right">
                   <dt className="text-left text-muted-foreground">输入</dt>
                   <dd>{tokens.format(input)}</dd>
+                  {cachedInput != null && cachedInput <= input && (
+                    <>
+                      <dt className="pl-3 text-left text-xs text-muted-foreground">
+                        其中缓存命中
+                      </dt>
+                      <dd className="text-xs text-muted-foreground">
+                        {tokens.format(cachedInput)}
+                      </dd>
+                    </>
+                  )}
                   <dt className="text-left text-muted-foreground">输出</dt>
                   <dd>{tokens.format(output)}</dd>
                   {reasoning > 0 && (
