@@ -21,6 +21,8 @@ import {
 } from "lucide-react"
 
 import { type GatewayModel } from "@/lib/models"
+import { type StoredSession } from "@/lib/session-history"
+import { RestoreBackup } from "@/components/session-history"
 import { PERMISSION_MODES } from "@/lib/permissions"
 import {
   getEffectiveModels,
@@ -59,6 +61,8 @@ export function SettingsDialog({
   apiStatus,
   onCheckConnection,
   sessionCount,
+  saveStatus,
+  onRestore,
   onExportJson,
   onExportCurrentMarkdown,
   onClearAllSessions,
@@ -72,6 +76,8 @@ export function SettingsDialog({
   apiStatus: ApiStatus
   onCheckConnection: () => Promise<void>
   sessionCount: number
+  saveStatus: "saved" | "saving" | "error"
+  onRestore: (backup: StoredSession[]) => number
   onExportJson: () => void
   onExportCurrentMarkdown: () => void
   onClearAllSessions: () => void
@@ -499,11 +505,16 @@ export function SettingsDialog({
                 <Separator />
 
                 <div>
-                  <h3 className="text-sm font-medium">会话数据管理</h3>
-                  <p className="text-muted-foreground mt-0.5 text-xs">
-                    当前浏览器本地共保存了 {sessionCount} 个会话，可随时导出备份。
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="text-sm font-medium">会话数据管理</h3>
+                    <Badge variant={saveStatus === "error" ? "destructive" : "secondary"}>
+                      {saveStatus === "error" ? "未保存，请先备份" : saveStatus === "saving" ? "正在保存…" : "已保存到此浏览器"}
+                    </Badge>
+                  </div>
+                  <p className="text-muted-foreground mt-1.5 text-xs leading-relaxed">
+                    共 {sessionCount} 个会话。换浏览器、换端口或清理网站数据前，请先备份。备份包含消息和工具结果，不含草稿和工作区目录。
                   </p>
-                  <div className="mt-3 flex flex-wrap gap-2">
+                  <div className="mt-3 flex flex-wrap gap-2 [&>button]:text-xs">
                     <Button
                       type="button"
                       variant="outline"
@@ -522,6 +533,7 @@ export function SettingsDialog({
                       <DownloadIcon data-icon="inline-start" />
                       备份全部会话 (JSON)
                     </Button>
+                    <RestoreBackup onRestore={onRestore} saveStatus={saveStatus} />
                   </div>
 
                   <div className="mt-4">

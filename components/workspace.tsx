@@ -14,13 +14,20 @@ import {
 } from "lucide-react"
 
 import {
-  DEFAULT_SETTINGS,
   getEffectiveModels,
   loadSettings,
+  savePreference,
   saveSettings,
   type WorkbenchSettings,
 } from "@/lib/settings"
-import { createSessionDraft, type SessionDraft } from "@/lib/session-draft"
+import {
+  mergeBackup,
+  storedSession,
+  withDraft,
+  type Session,
+  type SessionHistory,
+  type StoredSession,
+} from "@/lib/session-history"
 import { type WorkspaceTreeNode } from "@/lib/workspace-fs"
 import { type ChatUIMessage } from "@/tools"
 import { Chat } from "@/components/chat"
@@ -30,6 +37,12 @@ import {
   type SettingsTab,
 } from "@/components/nav-user"
 import { SettingsDialog } from "@/components/settings-dialog"
+import {
+  downloadBlob,
+  HistoryGate,
+  HistoryWarning,
+  useHistorySave,
+} from "@/components/session-history"
 import { WorkspacePanel } from "@/components/workspace-panel"
 import { Button } from "@/components/ui/button"
 import {
@@ -68,39 +81,27 @@ import {
   useSidebar,
 } from "@/components/ui/sidebar"
 
-interface StoredSession {
-  id: string
-  title: string
-  customTitle?: boolean
-  pinned?: boolean
-  pinnedAt?: number
-  updatedAt: number
-  messages: ChatUIMessage[]
-}
-
-interface Session extends StoredSession {
-  draft: SessionDraft
-}
-
-const STORAGE_KEY = "chat-sessions-v1"
 const WORKSPACE_WIDTH_KEY = "workbench-workspace-width"
 const WORKSPACE_DEFAULT_WIDTH = "32%"
 const DAY = 24 * 60 * 60 * 1000
 
 function readWorkspaceWidth() {
   if (typeof window === "undefined") return WORKSPACE_DEFAULT_WIDTH
-  const saved = window.localStorage.getItem(WORKSPACE_WIDTH_KEY)
-  return saved && /^\d+(\.\d+)?%$/.test(saved) ? saved : WORKSPACE_DEFAULT_WIDTH
+  try {
+    const saved = window.localStorage.getItem(WORKSPACE_WIDTH_KEY)
+    return saved && /^\d+(\.\d+)?%$/.test(saved) ? saved : WORKSPACE_DEFAULT_WIDTH
+  } catch {
+    return WORKSPACE_DEFAULT_WIDTH
+  }
 }
 
 function newSession(): Session {
-  return {
+  return withDraft({
     id: crypto.randomUUID(),
     title: "新对话",
     updatedAt: Date.now(),
     messages: [],
-    draft: createSessionDraft(),
-  }
+  })
 }
 
 function titleOf(messages: ChatUIMessage[]) {
@@ -119,31 +120,6 @@ function groupLabel(s: Session) {
 }
 
 const GROUP_ORDER = ["已置顶", "今天", "昨天", "近 7 天", "更早"]
-
-function withPinTime(session: StoredSession): StoredSession {
-  if (!session.pinned) return session
-  if (typeof session.pinnedAt === "number") return session
-  return { ...session, pinnedAt: session.updatedAt }
-}
-
-function loadSessions(): Session[] {
-  if (typeof window === "undefined") return []
-  try {
-    const saved: StoredSession[] = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "[]")
-    if (Array.isArray(saved) && saved.length) {
-      return saved.map((session) => ({
-        ...withPinTime(session),
-        draft: createSessionDraft(),
-      }))
-    }
-  } catch {
-    // Storage may be unavailable in a private browsing session.
-  }
-  return [newSession()]
-}
-
-// Keep the server and hydration snapshots empty until browser state is available.
-const subscribeToHydration = () => () => {}
 
 function compareSessions(a: Session, b: Session) {
   if (a.pinned && b.pinned) {
@@ -361,10 +337,20 @@ function collectFilePaths(nodes: WorkspaceTreeNode[]): string[] {
 }
 
 export function Workspace() {
-  const ready = React.useSyncExternalStore(subscribeToHydration, () => true, () => false)
-  const [storedSessions, setSessions] = React.useState(loadSessions)
-  const [activeId, setActiveId] = React.useState(storedSessions[0]?.id ?? "")
-  const sessions = ready ? storedSessions : []
+  return (
+    <HistoryGate>
+      {(history) => <LoadedWorkspace history={history} />}
+    </HistoryGate>
+  )
+}
+
+function LoadedWorkspace({ history }: { history: SessionHistory }) {
+  const [sessions, setSessions] = React.useState(() => {
+    const initial = history.sessions
+    return initial.length ? initial : [newSession()]
+  })
+  const [activeId, setActiveId] = React.useState(sessions[0].id)
+  const storage = useHistorySave(history, sessions)
   const [query, setQuery] = React.useState("")
   const [rightCollapsed, setRightCollapsed] = React.useState(true)
   const workspacePanelRef = React.useRef<PanelImperativeHandle | null>(null)
@@ -393,7 +379,7 @@ export function Workspace() {
         meta.requestedLayout?.["workbench-workspace"] ??
         layout["workbench-workspace"]
       if (typeof size !== "number" || size < 1) return
-      window.localStorage.setItem(WORKSPACE_WIDTH_KEY, `${size.toFixed(1)}%`)
+      savePreference(WORKSPACE_WIDTH_KEY, `${size.toFixed(1)}%`)
     },
     []
   )
@@ -422,8 +408,7 @@ export function Workspace() {
   const loadingTree = loadedRefresh !== workspaceRefresh
   const [editingId, setEditingId] = React.useState<string | null>(null)
   const [busyIds, setBusyIds] = React.useState(() => new Set<string>())
-  const [storedSettings, setSettings] = React.useState<WorkbenchSettings>(loadSettings)
-  const settings = ready ? storedSettings : DEFAULT_SETTINGS
+  const [settings, setSettings] = React.useState<WorkbenchSettings>(loadSettings)
   const [settingsOpen, setSettingsOpen] = React.useState(false)
   const [settingsTab, setSettingsTab] = React.useState<SettingsTab>("models")
   const [apiStatus, setApiStatus] = React.useState<ApiStatus>({
@@ -464,17 +449,8 @@ export function Workspace() {
   }, [checkConnection])
 
   React.useEffect(() => {
-    if (ready) saveSettings(settings)
-  }, [settings, ready])
-
-  React.useEffect(() => {
-    if (!ready) return
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(storedSessions))
-    } catch {
-      // Ignore quota errors if large image attachments exceed browser localStorage limits.
-    }
-  }, [storedSessions, ready])
+    saveSettings(settings)
+  }, [settings])
 
   React.useEffect(() => {
     let cancelled = false
@@ -555,20 +531,28 @@ export function Workspace() {
     if (id === activeId) setActiveId(list[0].id)
   }
 
-  function downloadBlob(filename: string, content: string, mime: string) {
-    const blob = new Blob([content], { type: mime })
-    const url = URL.createObjectURL(blob)
-    const link = document.createElement("a")
-    link.href = url
-    link.download = filename
-    link.click()
-    URL.revokeObjectURL(url)
+  function restoreSessions(backup: StoredSession[]) {
+    const additions = mergeBackup(sessions, backup)
+    if (!additions.length) return 0
+
+    const first = sessions[0]
+    const empty =
+      sessions.length === 1 &&
+      !first.messages.length &&
+      !first.customTitle &&
+      !first.pinned &&
+      !first.draft.hasContent() &&
+      !busyIds.has(first.id)
+    setSessions((prev) => (empty ? additions : [...additions, ...prev]))
+    if (empty) setActiveId(additions[0].id)
+    setQuery("")
+    return additions.length
   }
 
   function exportSessionsJson() {
     downloadBlob(
       `workbench-sessions-${new Date().toISOString().slice(0, 10)}.json`,
-      JSON.stringify(sessions, null, 2),
+      JSON.stringify(sessions.map(storedSession), null, 2),
       "application/json"
     )
   }
@@ -650,6 +634,13 @@ export function Workspace() {
         }}
       />
       <SidebarInset className="min-h-0 overflow-hidden">
+        {storage.problem && (
+          <HistoryWarning
+            problem={storage.problem}
+            onRetry={storage.retry}
+            onBackup={exportSessionsJson}
+          />
+        )}
         <ResizablePanelGroup
           id="workbench-split"
           orientation="horizontal"
@@ -671,38 +662,37 @@ export function Workspace() {
                   <PanelRightOpenIcon />
                 </Button>
               )}
-              {ready &&
-                sessions
-                  .filter((session) => session.id === activeId || busyIds.has(session.id))
-                  .map((session) => (
-                    <Chat
-                      key={session.id}
-                      id={session.id}
-                      models={effectiveModels}
-                      initialMessages={session.messages}
-                      active={session.id === activeId}
-                      onMessagesChange={handleMessages}
-                      onBusyChange={handleBusy}
-                      onOpenFile={openFile}
-                      onWorkspaceChange={refreshWorkspace}
-                      workspaceFiles={workspaceFiles}
-                      draft={session.draft}
-                      permissionMode={settings.permissionMode}
-                      onPermissionModeChange={(permissionMode) =>
-                        setSettings((prev) => ({
-                          ...prev,
-                          permissionMode,
-                        }))
-                      }
-                      planMode={settings.planMode}
-                      onPlanModeChange={(planMode) =>
-                        setSettings((prev) => ({
-                          ...prev,
-                          planMode,
-                        }))
-                      }
-                    />
-                  ))}
+              {sessions
+                .filter((session) => session.id === activeId || busyIds.has(session.id))
+                .map((session) => (
+                  <Chat
+                    key={session.id}
+                    id={session.id}
+                    models={effectiveModels}
+                    initialMessages={session.messages}
+                    active={session.id === activeId}
+                    onMessagesChange={handleMessages}
+                    onBusyChange={handleBusy}
+                    onOpenFile={openFile}
+                    onWorkspaceChange={refreshWorkspace}
+                    workspaceFiles={workspaceFiles}
+                    draft={session.draft}
+                    permissionMode={settings.permissionMode}
+                    onPermissionModeChange={(permissionMode) =>
+                      setSettings((prev) => ({
+                        ...prev,
+                        permissionMode,
+                      }))
+                    }
+                    planMode={settings.planMode}
+                    onPlanModeChange={(planMode) =>
+                      setSettings((prev) => ({
+                        ...prev,
+                        planMode,
+                      }))
+                    }
+                  />
+                ))}
             </div>
           </ResizablePanel>
           <ResizableHandle
@@ -748,6 +738,8 @@ export function Workspace() {
           return checkConnection()
         }}
         sessionCount={sessions.length}
+        saveStatus={storage.problem ? "error" : storage.saving ? "saving" : "saved"}
+        onRestore={restoreSessions}
         onExportJson={exportSessionsJson}
         onExportCurrentMarkdown={exportCurrentMarkdown}
         onClearAllSessions={clearAllSessions}

@@ -43,6 +43,8 @@
 
 ## 模型和上下文
 
+- [会话存储](../lib/session-history.ts)用 `idb` 按会话读写 IndexedDB。首次迁移在事务提交后才清理旧的 `chat-sessions-v1`。保存时只写入有变化的会话，同时核对版本，防止旧标签页覆盖新记录。
+- [备份导入](../lib/session-backup.ts)在浏览器里复用 AI SDK 消息校验和[工具参数、结果结构](../tools/tool-schemas.ts)。新工具需要在导入校验中注册结构，勿把服务端执行代码引入浏览器。
 - 打开长对话时，[聊天组件](../components/chat.tsx)先显示最近 30 条消息，向上翻到顶部再补 30 条。浏览器仍保留完整历史。发送时，[服务端](../lib/context-budget.ts)按模型能接收的长度，从新到旧选出能放下的原文，较早的内容会压缩成摘要。
 - [初始设置](../lib/settings.ts)的模型列表为空。用户在[模型设置](../components/settings-dialog.tsx)里添加模型后才能选择。服务端校验 ID 格式，可用性和工具调用能力取决于所选模型。
 - [思考档位](../lib/siliconflow.ts)从低到极高，对应请求中的 `thinking_budget` 为 2,048、4,096、8,192、16,384 token。模型是否支持这些参数由服务商决定。
@@ -56,8 +58,8 @@
 | --- | --- |
 | `pnpm dev --hostname 127.0.0.1` | 启动开发服务器，只监听本机地址 |
 | `pnpm typecheck` | 检查 TypeScript 类型 |
-| `pnpm test` | 运行全部测试，包括[历史裁剪和摘要](../tests/context-budget.spec.ts)及[文件审批](../tests/file-approvals.spec.ts) |
-| `pnpm test:sessions` | 用模拟回复测试草稿、附件、后台生成、代码排版和长对话滚动，无需模型密钥 |
+| `pnpm test` | 运行全部测试，包括[历史裁剪和摘要](../tests/context-budget.spec.ts)、[文件审批](../tests/file-approvals.spec.ts)和[会话迁移及恢复](../tests/session-history.spec.ts) |
+| `pnpm test:sessions` | 测试会话存储、备份恢复、草稿、附件、后台生成、代码排版和长对话滚动，无需模型密钥 |
 | `pnpm lint` | 运行 ESLint |
 | `pnpm build` | 生成生产构建 |
 

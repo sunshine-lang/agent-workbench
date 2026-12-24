@@ -20,7 +20,7 @@ const select = (page: Page, name: string) =>
 const finish = (page: Page, id: string) =>
   page.evaluate((id) => window.replies.get(id)!(), id)
 
-test.beforeEach(async ({ page }) => {
+test.beforeEach(async ({ page }, testInfo) => {
   // Keep all tests offline, including any unexpected tool requests.
   await page.route("**/api/**", (route) => {
     const url = new URL(route.request().url())
@@ -38,14 +38,15 @@ test.beforeEach(async ({ page }) => {
     return route.abort()
   })
 
-  await page.addInitScript(() => {
+  await page.addInitScript((longChat) => {
     localStorage.setItem(
       "workbench-settings-v1",
       JSON.stringify({
         customModels: [{ id: "mock", name: "Mock" }],
       })
     )
-    if (!localStorage.getItem("chat-sessions-v1")) {
+    if (!sessionStorage.getItem("seeded")) {
+      sessionStorage.setItem("seeded", "yes")
       localStorage.setItem(
         "chat-sessions-v1",
         JSON.stringify(
@@ -54,7 +55,13 @@ test.beforeEach(async ({ page }) => {
             title: "会话" + id,
             customTitle: true,
             updatedAt: 1,
-            messages: [],
+            messages: longChat && id === "A"
+              ? Array.from({ length: 75 }, (_, index) => ({
+                  id: "history-" + index,
+                  role: index % 2 ? "assistant" : "user",
+                  parts: [{ type: "text", text: "历史记录 " + index }],
+                }))
+              : [],
           }))
         )
       )
@@ -103,7 +110,7 @@ test.beforeEach(async ({ page }) => {
         headers: { "Content-Type": "text/event-stream" },
       })
     }
-  })
+  }, testInfo.tags.includes("@long"))
   await page.goto("/")
   await expect(composer(page)).toBeVisible()
 })
@@ -129,9 +136,8 @@ test("切换会话保留草稿，工作区引用和本地附件只发到原会�
   expect(sentB.id).toBe("B")
   expect(sentB.contextFiles).toBeUndefined()
   expect(sentB.uploadedFiles).toBeUndefined()
-  expect(
-    await page.evaluate(() => localStorage.getItem("chat-sessions-v1"))
-  ).not.toMatch(/草稿A|only A|local.txt|a\.md/)
+  const storage = await page.context().storageState({ indexedDB: true })
+  expect(JSON.stringify(storage.origins)).not.toMatch(/草稿A|only A|local.txt|a\.md/)
 
   await select(page, "会话A")
   await expect(composer(page)).toHaveValue("草稿A ")
@@ -285,16 +291,6 @@ test("分段返回的代码和表格在生成中、完成后都能正常显示",
 })
 
 async function openLongChat(page: Page) {
-  await page.evaluate(() => {
-    const sessions = JSON.parse(localStorage.getItem("chat-sessions-v1")!)
-    sessions[0].messages = Array.from({ length: 75 }, (_, index) => ({
-      id: "history-" + index,
-      role: index % 2 ? "assistant" : "user",
-      parts: [{ type: "text", text: "历史记录 " + index }],
-    }))
-    localStorage.setItem("chat-sessions-v1", JSON.stringify(sessions))
-  })
-  await page.reload()
   const viewport = page.getByRole("region", { name: "Messages" })
   const items = viewport.locator("[data-message-id]")
   await expect(items).toHaveCount(30)
@@ -303,7 +299,7 @@ async function openLongChat(page: Page) {
   return { viewport, items }
 }
 
-test("上翻分批补齐旧消息，保留之前的阅读位置", async ({ page }) => {
+test("上翻分批补齐旧消息，保留之前的阅读位置", { tag: "@long" }, async ({ page }) => {
   const { viewport, items } = await openLongChat(page)
   for (const [index, count] of [
     [45, 60],
@@ -328,7 +324,7 @@ test("上翻分批补齐旧消息，保留之前的阅读位置", async ({ page 
   ).toHaveCount(0)
 })
 
-test("只显示最近 30 条时发送完整历史，读旧消息时新回答不抢位置", async ({
+test("只显示最近 30 条时发送完整历史，读旧消息时新回答不抢位置", { tag: "@long" }, async ({
   page,
 }) => {
   const { viewport, items } = await openLongChat(page)
@@ -360,7 +356,7 @@ test("只显示最近 30 条时发送完整历史，读旧消息时新回答不�
   await expect(items.last()).toContainText("已完成")
 })
 
-test("切走再回来编辑更早的问题，仍能看到替换后的消息", async ({ page }) => {
+test("切走再回来编辑更早的问题，仍能看到替换后的消息", { tag: "@long" }, async ({ page }) => {
   const { viewport, items } = await openLongChat(page)
   await viewport.hover()
   await page.mouse.wheel(0, -20000)
