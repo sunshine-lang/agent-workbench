@@ -27,6 +27,7 @@ import {
 } from "@/lib/permissions"
 import { readWorkspaceFile } from "@/lib/workspace-fs"
 import { getTools, type ChatUIMessage } from "@/tools"
+import { fileHistoryTools } from "@/tools/workspace"
 
 export const maxDuration = 120
 
@@ -138,6 +139,11 @@ export async function POST(req: Request) {
     ? `\n\nEarlier turns were compressed to fit the context budget. Recent messages are verbatim.\n\n${fitted.summary}`
     : ""
 
+  const undone = new Set(
+    fitted.messages.flatMap(({ metadata }) =>
+      Array.isArray(metadata?.undoneIds) ? metadata.undoneIds : []
+    )
+  )
   const result = streamText({
     model: siliconflow.chat(modelId, thinkingMode),
     system:
@@ -146,7 +152,9 @@ export async function POST(req: Request) {
       (planMode ? PLAN_MODE_NOTE : "") +
       contextSection +
       summarySection,
-    messages: await convertToModelMessages(fitted.messages),
+    messages: await convertToModelMessages(fitted.messages, {
+      tools: fileHistoryTools(undone),
+    }),
     tools,
     toolApproval: ({ toolCall }) =>
       permissionMode === "ask" &&

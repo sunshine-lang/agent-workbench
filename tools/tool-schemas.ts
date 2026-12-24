@@ -22,6 +22,7 @@ const writeFileOutputSchema = z.union([
   z.object({
     path: z.string(),
     action: z.enum(["created", "updated"]),
+    undoId: z.string().optional(),
     lines: z.number(),
     size: z.number(),
     added: z.number().optional(),
@@ -56,6 +57,7 @@ const editFileOutputSchema = z.union([
   z.object({
     path: z.string(),
     action: z.literal("updated"),
+    undoId: z.string().optional(),
     lines: z.number(),
     size: z.number(),
     added: z.number(),
@@ -156,6 +158,7 @@ export const toolSchemas = {
       z.object({
         approved: z.literal(true),
         deleted: z.string(),
+        undoId: z.string().optional(),
       }),
       z.object({
         approved: z.literal(true),

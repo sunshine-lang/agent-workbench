@@ -7,6 +7,7 @@ import { expect, test, type Page } from "@playwright/test"
 import { convertArrayToReadableStream, MockLanguageModelV4 } from "ai/test"
 
 import { POST } from "../app/api/chat/route"
+import { PUT } from "../app/api/workspace/route"
 import { commandApprovalReason } from "../lib/command-policy"
 import { siliconflow } from "../lib/siliconflow"
 import { WORKSPACE_ROOT } from "../lib/workspace-fs"
@@ -19,7 +20,9 @@ type Action = { toolName: string; input: object }
 async function prepare(page: Page, actions: Action[], mode = "ask") {
   const model = new MockLanguageModelV4({
     doStream: async ({ prompt }) => {
-      const ask = prompt.at(-1)?.role === "user"
+      const ask =
+        prompt.filter((part) => part.role === "user").length === 1 &&
+        prompt.at(-1)?.role === "user"
       return {
         stream: convertArrayToReadableStream([
           ...(ask
@@ -63,6 +66,15 @@ async function prepare(page: Page, actions: Action[], mode = "ask") {
     }
     if (url.pathname === "/api/workspace" && req.method() === "GET") {
       return route.fulfill({ json: { files: [] } })
+    }
+    if (url.pathname === "/api/workspace" && req.method() === "PUT") {
+      const response = await PUT(
+        new Request(url, { method: "PUT", body: req.postData() })
+      )
+      return route.fulfill({
+        status: response.status,
+        json: await response.json(),
+      })
     }
     if (url.pathname !== "/api/chat") return route.abort()
     const request = new Request(url, {
@@ -206,6 +218,17 @@ test("明确确认删除前，文件仍然存在", async ({ page }) => {
     await card.getByRole("button", { name: "确认删除" }).click()
     await done(page)
     expect(existsSync(target)).toBe(false)
+    const undo = page.getByRole("button", { name: "撤销 " + file })
+    await writeFile(target, "后来同名的文件", { flag: "wx" })
+    await undo.click()
+    await expect(
+      page.getByRole("alert").filter({ hasText: "后来有改动" })
+    ).toBeVisible()
+    expect(await readFile(target, "utf8")).toBe("后来同名的文件")
+    await rm(target)
+    await undo.click()
+    await expect(page.getByText("已撤销", { exact: true })).toBeVisible()
+    expect(await readFile(target, "utf8")).toBe("临时")
   } finally {
     await rm(target, { force: true })
   }
@@ -319,3 +342,185 @@ for (const mode of ["assist", "full"]) {
     }
   })
 }
+
+test("连续编辑合并为一行，撤销后刷新仍显示结果且不调用模型", async ({
+  page,
+}) => {
+  const file = scratch()
+  const target = path.join(WORKSPACE_ROOT, file)
+  const original = "初稿\r\n正文\r\n"
+  await writeFile(target, original, { flag: "wx" })
+  try {
+    const model = await prepare(
+      page,
+      [
+        {
+          toolName: "edit_file",
+          input: { path: file, edits: [{ oldText: "初稿", newText: "二稿" }] },
+        },
+        {
+          toolName: "edit_file",
+          input: { path: file, edits: [{ oldText: "二稿", newText: "定稿" }] },
+        },
+        {
+          toolName: "write_file",
+          input: { path: file, content: "定稿\r\n正文\r\n" },
+        },
+      ],
+      "assist"
+    )
+    await done(page)
+    expect(await readFile(target, "utf8")).toBe("定稿\r\n正文\r\n")
+    const calls = model.doStreamCalls.length
+    await page.getByRole("button", { name: "展开 " + file + " 的差异" }).click()
+    await expect(page.getByText("初稿", { exact: true })).toBeVisible()
+    await expect(page.getByText("定稿", { exact: true })).toBeVisible()
+    await page.getByRole("button", { name: "撤销 " + file }).click()
+    const undone = page.getByText("已撤销", { exact: true })
+    await expect(undone).toBeVisible()
+    expect(await readFile(target, "utf8")).toBe(original)
+    await page.getByText("其他会话", { exact: true }).click()
+    await page.getByText("操作会话", { exact: true }).click()
+    await expect(undone).toBeVisible()
+    await page.reload()
+    await expect(undone).toBeVisible()
+    expect(model.doStreamCalls).toHaveLength(calls)
+    expect(JSON.stringify(model.doStreamCalls.at(-1)?.prompt)).not.toContain(
+      "undoId"
+    )
+    await page.locator("textarea").fill("刚才撤销的是哪个文件？")
+    await page.locator("textarea").press("Enter")
+    await expect.poll(() => model.doStreamCalls.length).toBeGreaterThan(calls)
+    const prompt = JSON.stringify(model.doStreamCalls.at(-1)?.prompt)
+    expect(prompt).toContain("用户已撤销对 " + file)
+    expect(prompt).not.toContain("undoId")
+  } finally {
+    await rm(target, { force: true })
+  }
+})
+
+test("新建文件可预览，确认撤销才会删除", async ({ page }) => {
+  const file = scratch()
+  const target = path.join(WORKSPACE_ROOT, file)
+  try {
+    await prepare(
+      page,
+      [
+        {
+          toolName: "write_file",
+          input: { path: file, content: "一条新笔记" },
+        },
+      ],
+      "assist"
+    )
+    await done(page)
+    await page.getByRole("button", { name: "展开 " + file + " 的差异" }).click()
+    await expect(page.getByText("一条新笔记", { exact: true })).toBeVisible()
+    const undo = page.getByRole("button", { name: "撤销 " + file })
+    await undo.click()
+    const dialog = page.getByRole("dialog", { name: "撤销这次改动？" })
+    await expect(dialog).toContainText("删除本轮新建的文件")
+    await dialog.getByRole("button", { name: "取消" }).click()
+    expect(await readFile(target, "utf8")).toBe("一条新笔记")
+    await undo.click()
+    await dialog.getByRole("button", { name: "确认撤销" }).click()
+    await expect(page.getByText("已撤销", { exact: true })).toBeVisible()
+    expect(existsSync(target)).toBe(false)
+  } finally {
+    await rm(target, { force: true })
+  }
+})
+
+test("批量撤销先检查每个文件，遇到手动改动时全部保留", async ({ page }) => {
+  const [a, b] = [scratch(), scratch()]
+  const [first, second] = [a, b].map((file) => path.join(WORKSPACE_ROOT, file))
+  await writeFile(first, "原文", { flag: "wx" })
+  try {
+    await prepare(
+      page,
+      [
+        { toolName: "write_file", input: { path: a, content: "改稿" } },
+        { toolName: "write_file", input: { path: b, content: "新作" } },
+      ],
+      "assist"
+    )
+    await done(page)
+    const undoAll = async () => {
+      await page.getByRole("button", { name: "全部撤销" }).click()
+      const dialog = page.getByRole("dialog", { name: "撤销这次改动？" })
+      await expect(dialog).toContainText(a)
+      await expect(dialog).toContainText(b)
+      await dialog.getByRole("button", { name: "确认撤销" }).click()
+    }
+    await writeFile(second, "手动")
+    await undoAll()
+    await expect(page.getByRole("alert").filter({ hasText: b })).toBeVisible()
+    expect(await readFile(first, "utf8")).toBe("改稿")
+    expect(await readFile(second, "utf8")).toBe("手动")
+    await writeFile(second, "新作")
+    await undoAll()
+    await expect(page.getByText("已撤销", { exact: true })).toHaveCount(2)
+    expect(await readFile(first, "utf8")).toBe("原文")
+    expect(existsSync(second)).toBe(false)
+  } finally {
+    await rm(first, { force: true })
+    await rm(second, { force: true })
+  }
+})
+
+test("服务端拒绝仅凭路径、乱序或重复撤销，支持逐步还原", async ({
+  request,
+}) => {
+  const file = scratch()
+  const target = path.join(WORKSPACE_ROOT, file)
+  const endpoint = "/api/workspace"
+  const put = (data: object) => request.put(endpoint, { data })
+  const undo = (undoId: string) =>
+    put({ revert: true, changes: [{ path: file, undoIds: [undoId] }] })
+  await writeFile(target, "第一版", { flag: "wx" })
+  try {
+    const first = await put({ path: file, content: "第二版" })
+    const second = await request.patch(endpoint, {
+      data: { path: file, edits: [{ oldText: "二", newText: "三" }] },
+    })
+    const a = (await first.json()).undoId
+    const b = (await second.json()).undoId
+    expect((await put({ revert: true, path: file })).status()).toBe(400)
+    expect((await undo(a)).status()).toBe(409)
+    expect(await readFile(target, "utf8")).toBe("第三版")
+    const race = await Promise.all([undo(b), undo(b)])
+    expect(race.map((r) => r.status()).sort()).toEqual([200, 409])
+    expect(await readFile(target, "utf8")).toBe("第二版")
+    expect((await undo(a)).status()).toBe(200)
+    expect(await readFile(target, "utf8")).toBe("第一版")
+  } finally {
+    await rm(target, { force: true })
+  }
+})
+
+test("两次工具写入之间有手动编辑时，不能跨过手动版本撤销", async () => {
+  const file = scratch()
+  const target = path.join(WORKSPACE_ROOT, file)
+  const put = (data: object) =>
+    PUT(
+      new Request("http://localhost/api/workspace", {
+        method: "PUT",
+        body: JSON.stringify(data),
+      })
+    )
+  const undo = (...undoIds: string[]) =>
+    put({ revert: true, changes: [{ path: file, undoIds }] })
+  await writeFile(target, "原始", { flag: "wx" })
+  try {
+    const a = await (await put({ path: file, content: "第一次" })).json()
+    await writeFile(target, "手动修改")
+    const b = await (await put({ path: file, content: "第二次" })).json()
+    expect((await undo(a.undoId, b.undoId)).status).toBe(409)
+    expect(await readFile(target, "utf8")).toBe("第二次")
+    expect((await undo(b.undoId)).status).toBe(200)
+    expect((await undo(a.undoId)).status).toBe(409)
+    expect(await readFile(target, "utf8")).toBe("手动修改")
+  } finally {
+    await rm(target, { force: true })
+  }
+})

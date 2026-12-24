@@ -1,9 +1,24 @@
 "use client"
 
-import { FilePenIcon, FilePlusIcon, Trash2Icon } from "lucide-react"
+import * as React from "react"
+import {
+  CheckIcon,
+  FilePenIcon,
+  FilePlusIcon,
+  Trash2Icon,
+  Undo2Icon,
+} from "lucide-react"
 
-import { type DiffLine } from "@/lib/diff"
-import { type ChatMessagePart } from "@/tools"
+import { type FileChange } from "@/lib/file-changes"
+import { Button } from "@/components/ui/button"
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog"
 import {
   CodeBlock,
   CodeBlockContent,
@@ -20,98 +35,180 @@ import {
   TraceTitle,
 } from "@/components/ui/trace"
 
-export type FileChange = {
-  path: string
-  action: "created" | "edited" | "deleted"
-  added?: number
-  removed?: number
-  diff?: DiffLine[]
-}
-
 const ACTION_LABEL = {
   created: "已新建",
   edited: "已编辑",
   deleted: "已删除",
+  unchanged: "内容未变",
 } as const
 
-export function fileChangesFromParts(parts: ChatMessagePart[]) {
-  const byPath = new Map<string, FileChange>()
-  for (const part of parts) {
-    const change = fileChangeFromPart(part)
-    if (change) byPath.set(change.path, change)
-  }
-  return [...byPath.values()]
-}
-
-export function fileChangeFromPart(part: ChatMessagePart): FileChange | null {
-  if (part.type === "tool-write_file" && part.state === "output-available") {
-    const output = part.output
-    if (!output || "error" in output) return null
-    return {
-      path: output.path,
-      action: output.action === "created" ? "created" : "edited",
-      added: output.added,
-      removed: output.removed,
-      diff: output.diff,
-    }
-  }
-
-  if (part.type === "tool-edit_file" && part.state === "output-available") {
-    const output = part.output
-    if (!output || "error" in output) return null
-    return {
-      path: output.path,
-      action: "edited",
-      added: output.added,
-      removed: output.removed,
-      diff: output.diff,
-    }
-  }
-
-  if (part.type === "tool-delete_file" && part.state === "output-available") {
-    const output = part.output
-    if (!output.approved || !("deleted" in output)) return null
-    return { path: output.deleted, action: "deleted" }
-  }
-
-  return null
-}
+export type OnUndone = (
+  messageId: string,
+  ids: string[],
+  removed: string[]
+) => void
 
 export function ChangedFiles({
+  messageId,
   files,
   onOpenFile,
+  onUndone,
 }: {
+  messageId: string
   files: FileChange[]
   onOpenFile?: (path: string) => void
+  onUndone?: OnUndone
 }) {
-  if (files.length === 0) return null
+  const [confirm, setConfirm] = React.useState<FileChange[]>([])
+  const [busy, setBusy] = React.useState(false)
+  const [error, setError] = React.useState("")
+  const active = files.filter(
+    (file) => !file.undone && file.action !== "unchanged"
+  )
+  const canUndoAll =
+    active.length > 1 && active.every((file) => file.undoIds.length)
+  const disabled = busy || !onUndone
+
+  async function undo(selected: FileChange[]) {
+    if (!onUndone || busy) return
+    setConfirm([])
+    setBusy(true)
+    setError("")
+    try {
+      const changes = selected.map(({ path, undoIds }) => ({ path, undoIds }))
+      const response = await fetch("/api/workspace", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ revert: true, changes }),
+      })
+      const result = await response.json()
+      if (!response.ok || !result.reverted) {
+        setError(result.error ?? "未能撤销，请检查工作区。")
+        return
+      }
+      onUndone(
+        messageId,
+        selected.flatMap((file) => file.undoIds),
+        selected
+          .filter((file) => file.action === "created")
+          .map((file) => file.path)
+      )
+    } catch {
+      setError("没有收到撤销结果，请刷新工作区后核对文件。")
+    } finally {
+      setBusy(false)
+    }
+  }
 
   return (
-    <Trace>
+    <Trace className="gap-2.5" aria-busy={busy}>
       {files.length > 1 && (
-        <TraceLine>
-          <TraceTitle>改了 {files.length} 个文件</TraceTitle>
-        </TraceLine>
+        <div className="flex items-center gap-3">
+          <span className="text-sm font-medium">
+            改了 {files.length} 个文件
+          </span>
+          {canUndoAll && (
+            <Button
+              variant="outline"
+              size="xs"
+              disabled={disabled}
+              onClick={() => setConfirm(active)}
+            >
+              <Undo2Icon />
+              全部撤销
+            </Button>
+          )}
+        </div>
       )}
       {files.map((file) => (
-        <FileChangeRow key={file.path} file={file} onOpenFile={onOpenFile} />
+        <FileChangeRow
+          key={file.path}
+          file={file}
+          onOpenFile={onOpenFile}
+          disabled={disabled}
+          onUndo={() =>
+            file.action === "created" ? setConfirm([file]) : void undo([file])
+          }
+        />
       ))}
+      {error && (
+        <p role="alert" className="text-sm wrap-anywhere text-destructive">
+          {error}
+        </p>
+      )}
+
+      <Dialog
+        open={confirm.length > 0}
+        onOpenChange={(open) => {
+          if (!open) setConfirm([])
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>撤销这次改动？</DialogTitle>
+            <DialogDescription>
+              如果文件后来被改过，本次撤销会停止，保留现有内容。
+            </DialogDescription>
+          </DialogHeader>
+          <ul className="max-h-60 space-y-3 overflow-y-auto">
+            {confirm.map((file) => (
+              <li key={file.path} className="grid gap-1">
+                <span className="font-mono text-sm wrap-anywhere">
+                  {file.path}
+                </span>
+                {file.action === "created" ? (
+                  <span className="text-destructive">删除本轮新建的文件</span>
+                ) : (
+                  <span className="text-muted-foreground">
+                    {file.action === "deleted"
+                      ? "恢复已删除的文件"
+                      : "还原到本轮修改前"}
+                  </span>
+                )}
+              </li>
+            ))}
+          </ul>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setConfirm([])}>
+              取消
+            </Button>
+            <Button
+              variant={
+                confirm.some((file) => file.action === "created")
+                  ? "destructive"
+                  : "default"
+              }
+              disabled={disabled}
+              onClick={() => void undo(confirm)}
+            >
+              确认撤销
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </Trace>
   )
 }
 
-export function FileChangeRow({
+function FileChangeRow({
   file,
   onOpenFile,
+  onUndo,
+  disabled,
 }: {
   file: FileChange
   onOpenFile?: (path: string) => void
+  onUndo: () => void
+  disabled: boolean
 }) {
-  const diff = file.diff?.filter((line) => line.type !== "separator") ?? []
-  const hasDiff = diff.length > 0
-  const canOpen = file.action !== "deleted" && Boolean(onOpenFile)
+  const first = file.steps[0]
+  const hasDiff = file.steps.some((step) => step.diff?.length || step.content)
+  const canOpen =
+    onOpenFile &&
+    file.action !== "unchanged" &&
+    (file.undone ? file.action !== "created" : file.action !== "deleted")
   const counts =
-    typeof file.added === "number" || typeof file.removed === "number"
+    file.steps.length === 1 && Boolean(first.added || first.removed)
 
   const line = (
     <TraceLine>
@@ -124,22 +221,23 @@ export function FileChangeRow({
           <FilePenIcon />
         )}
       </TraceIcon>
-      <TraceTitle>
+      <TraceTitle title={file.path} className="wrap-anywhere whitespace-normal">
         {ACTION_LABEL[file.action]} {file.path}
       </TraceTitle>
+      {file.steps.length > 1 && (
+        <TraceDescription>{file.steps.length} 次</TraceDescription>
+      )}
       {counts && (
         <TraceDescription className="font-mono">
-          {typeof file.added === "number" && (
+          {Boolean(first.added) && (
             <span className="text-emerald-600 dark:text-emerald-400">
-              +{file.added}
+              +{first.added}
             </span>
           )}
-          {typeof file.added === "number" && typeof file.removed === "number"
-            ? " "
-            : null}
-          {typeof file.removed === "number" && (
+          {first.added && first.removed ? " " : null}
+          {Boolean(first.removed) && (
             <span className="text-red-600 dark:text-red-400">
-              −{file.removed}
+              −{first.removed}
             </span>
           )}
         </TraceDescription>
@@ -160,34 +258,85 @@ export function FileChangeRow({
     line
   )
 
-  if (!hasDiff) return opener
-
   return (
     <TraceCollapsible>
-      <div className="flex w-fit max-w-full min-w-0 items-center">
+      <div className="flex min-w-0 items-center gap-1">
         {opener}
-        <TraceCollapsibleTrigger aria-label={`展开 ${file.path} 的差异`} />
+        {hasDiff && (
+          <TraceCollapsibleTrigger
+            aria-label={`展开 ${file.path} 的差异`}
+            className="shrink-0 p-1"
+          />
+        )}
+        {file.undone ? (
+          <span
+            role="status"
+            className="ml-1 flex shrink-0 items-center gap-1 text-xs text-muted-foreground"
+          >
+            <CheckIcon className="size-3" />
+            已撤销
+          </span>
+        ) : (
+          file.undoIds.length > 0 && (
+            <Button
+              variant="ghost"
+              size="xs"
+              className="text-muted-foreground"
+              aria-label={`撤销 ${file.path}`}
+              disabled={disabled}
+              onClick={onUndo}
+            >
+              <Undo2Icon />
+              撤销
+            </Button>
+          )
+        )}
       </div>
-      <TraceCollapsibleContent>
-        <CodeBlock size="sm">
-          <CodeBlockContent className="max-h-72">
-            {diff.map((item, index) => (
-              <CodeBlockLine
-                key={index}
-                variant={
-                  item.type === "added"
-                    ? "added"
-                    : item.type === "removed"
-                      ? "removed"
-                      : "default"
-                }
-              >
-                {item.text}
-              </CodeBlockLine>
-            ))}
-          </CodeBlockContent>
-        </CodeBlock>
-      </TraceCollapsibleContent>
+      {hasDiff && (
+        <TraceCollapsibleContent>
+          <CodeBlock size="sm">
+            <CodeBlockContent
+              wrap
+              className="max-h-72 [&_[data-slot=code-block-line]]:pl-5"
+            >
+              {file.steps.map((step, index) => (
+                <React.Fragment key={index}>
+                  {file.steps.length > 1 && (
+                    <CodeBlockLine className="text-muted-foreground">
+                      第 {index + 1} 次 · {ACTION_LABEL[step.action]}
+                    </CodeBlockLine>
+                  )}
+                  {step.content && (
+                    <CodeBlockLine
+                      variant="added"
+                      className="bg-emerald-600/10 after:text-emerald-600"
+                    >
+                      {step.content}
+                    </CodeBlockLine>
+                  )}
+                  {step.diff?.map((item, i) => (
+                    <CodeBlockLine
+                      key={i}
+                      className={
+                        item.type === "added"
+                          ? "bg-emerald-600/10 after:text-emerald-600"
+                          : undefined
+                      }
+                      variant={
+                        item.type === "added" || item.type === "removed"
+                          ? item.type
+                          : "default"
+                      }
+                    >
+                      {item.text}
+                    </CodeBlockLine>
+                  ))}
+                </React.Fragment>
+              ))}
+            </CodeBlockContent>
+          </CodeBlock>
+        </TraceCollapsibleContent>
+      )}
     </TraceCollapsible>
   )
 }

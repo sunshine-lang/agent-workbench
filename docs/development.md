@@ -14,6 +14,7 @@
 4. 选择「请求批准」时，聊天路由通过 AI SDK 的 `toolApproval` 暂停文件操作。[审批卡片](../components/approval-card.tsx)展示本次改动，聊天组件用 `addToolApprovalResponse` 提交决定。拒绝的操作不会执行。
 5. [`edit_file` 的实现](../tools/workspace.ts)接收相对路径和一组 `oldText`、`newText`。[文件模块](../lib/workspace-fs.ts)检查路径，按顺序替换文本，保存改动前的内容并写回文件。[差异计算](../lib/diff.ts)给出增删行。
 6. [消息组件](../components/chat-message.tsx)识别 `tool-edit_file`。[文件变更行](../components/parts/file-change-row.tsx)显示文件名和增删行数。点击文件名后，[工作台](../components/workspace.tsx)打开[工作区面板](../components/workspace-panel.tsx)，通过[文件接口](../app/api/workspace/route.ts)读取内容和上一个版本。
+7. [文件变更汇总](../lib/file-changes.ts)按路径收集这一轮成功的操作。撤销时，浏览器把路径和版本编号交给文件接口。[服务端记录](../lib/workspace-undo.ts)检查版本顺序和磁盘内容，整批检查通过后才开始还原。还原副本只保存在内存里，AI SDK 的 `toModelOutput` 会过滤版本编号，并在后续对话中标明已撤销的操作。
 
 ## 添加工具
 
@@ -58,7 +59,7 @@
 | --- | --- |
 | `pnpm dev --hostname 127.0.0.1` | 启动开发服务器，只监听本机地址 |
 | `pnpm typecheck` | 检查 TypeScript 类型 |
-| `pnpm test` | 运行全部测试，包括[历史裁剪和摘要](../tests/context-budget.spec.ts)、[文件审批](../tests/file-approvals.spec.ts)和[会话迁移及恢复](../tests/session-history.spec.ts) |
+| `pnpm test` | 运行全部测试，包括[历史裁剪和摘要](../tests/context-budget.spec.ts)、[文件审批与撤销](../tests/file-approvals.spec.ts)和[会话迁移及恢复](../tests/session-history.spec.ts) |
 | `pnpm test:sessions` | 测试会话存储、备份恢复、草稿、附件、后台生成、代码排版和长对话滚动，无需模型密钥 |
 | `pnpm lint` | 运行 ESLint |
 | `pnpm build` | 生成生产构建 |

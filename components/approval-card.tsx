@@ -173,7 +173,7 @@ export function ApprovalCard({
       ? part.input.query
       : `workspace/${part.input.path}`
   const hint = isDelete
-    ? "删除后无法自动恢复。若目标是目录，里面的文件也会一起删除。"
+    ? "目录及其中的文件会一起删除。目录和超过 512 KB 的文件删除后无法自动恢复。"
     : isCommand
       ? commandApprovalReason(part.input.command, "ask")
       : isSearch

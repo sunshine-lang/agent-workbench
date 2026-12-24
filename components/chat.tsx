@@ -84,7 +84,7 @@ export function Chat({
   onMessagesChange: (id: string, messages: ChatUIMessage[]) => void
   onBusyChange: (id: string, busy: boolean) => void
   onOpenFile?: (path: string) => void
-  onWorkspaceChange?: (writtenPath?: string) => void
+  onWorkspaceChange?: (removedPaths?: string[]) => void
   workspaceFiles?: string[]
   draft: SessionDraft
   active: boolean
@@ -109,6 +109,7 @@ export function Chat({
 
   const {
     messages,
+    setMessages,
     sendMessage,
     regenerate,
     status,
@@ -141,7 +142,8 @@ export function Chat({
   // The SDK appends tool results to the current assistant turn only.
   React.useEffect(() => {
     if (lastMessage?.role !== "assistant") return
-    let changedPath: string | undefined
+    let changed = false
+    const removed = new Set<string>()
     for (const part of lastMessage.parts) {
       if (
         (part.type !== "tool-write_file" &&
@@ -153,13 +155,33 @@ export function Chat({
       ) continue
 
       seenWrites.current.add(part.toolCallId)
-      if ("path" in part.output) changedPath = part.output.path
-      if ("deleted" in part.output) changedPath = part.output.deleted
+      changed = true
+      if ("path" in part.output) removed.delete(part.output.path)
+      if ("deleted" in part.output) removed.add(part.output.deleted)
     }
-    if (changedPath && lastMessage !== initialMessages.at(-1)) {
-      onWorkspaceChange?.(changedPath)
+    if (changed && lastMessage !== initialMessages.at(-1)) {
+      onWorkspaceChange?.([...removed])
     }
   }, [lastMessage, initialMessages, onWorkspaceChange])
+
+  const handleUndone = React.useCallback(
+    (messageId: string, ids: string[], removed: string[]) => {
+      setMessages((current) =>
+        current.map((message) => {
+          if (message.id !== messageId) return message
+          return {
+            ...message,
+            metadata: {
+              ...message.metadata,
+              undoneIds: [...(message.metadata?.undoneIds ?? []), ...ids],
+            },
+          }
+        })
+      )
+      onWorkspaceChange?.(removed)
+    },
+    [setMessages, onWorkspaceChange]
+  )
 
   // Save the user turn and the final answer, never a partial stream or a
   // freshly opened conversation whose messages have not changed.
@@ -321,6 +343,7 @@ export function Chat({
                       message={message}
                       isStreaming={isBusy && message.id === lastMessage?.id}
                       onOpenFile={onOpenFile}
+                      onUndone={working || waiting ? undefined : handleUndone}
                       canEdit={
                         message.role === "user" &&
                         !isBusy &&
