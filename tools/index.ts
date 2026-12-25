@@ -43,6 +43,9 @@ export function getTools(
 }
 
 export interface ChatUsageMetadata {
+  // Older saved conversations contain counts only.
+  modelId?: string
+  limit?: number
   input: number
   output: number
   reasoning: number

@@ -13,8 +13,13 @@ export function getContextWindow(
   const found = models.find((m) => m.id === modelId)
   if (found?.contextWindow) return found.contextWindow
   if (/qwen3/i.test(modelId)) return 131_072
-  if (/deepseek/i.test(modelId)) return 128_000
   return 128_000
+}
+
+// The catalog currently supplies IDs only. Use the same estimate when
+// displaying the window and fitting the chat request, even for old budgets.
+export function getContextLimit(modelId: string, budget: unknown): number {
+  return Math.min(normalizeContextBudget(budget), getContextWindow(modelId))
 }
 
 export const CONTEXT_BUDGETS = [
@@ -30,7 +35,7 @@ export const DEFAULT_CONTEXT_BUDGET: ContextBudget = 300_000
 const CONTEXT_BUDGET_STORAGE_KEY = "context-budget-by-model-v1"
 
 export function isContextBudget(value: unknown): value is ContextBudget {
-  return value === 300_000 || value === 600_000 || value === 1_000_000
+  return CONTEXT_BUDGETS.some((item) => item.value === value)
 }
 
 export function normalizeContextBudget(value: unknown): ContextBudget {
