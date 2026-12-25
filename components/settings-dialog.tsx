@@ -11,6 +11,7 @@ import {
   LoaderCircleIcon,
   MonitorIcon,
   MoonIcon,
+  PinIcon,
   PlusIcon,
   RefreshCwIcon,
   ShieldCheckIcon,
@@ -20,12 +21,17 @@ import {
   XIcon,
 } from "lucide-react"
 
-import { type GatewayModel } from "@/lib/models"
+import {
+  formatBudget,
+  getModelProfile,
+  loadContextBudget,
+  type GatewayModel,
+} from "@/lib/models"
 import { type StoredSession } from "@/lib/session-history"
 import { RestoreBackup } from "@/components/session-history"
 import { PERMISSION_MODES } from "@/lib/permissions"
 import {
-  getEffectiveModels,
+  getDefaultModelId,
   type WorkbenchSettings,
 } from "@/lib/settings"
 import { type ApiStatus, type SettingsTab } from "@/components/nav-user"
@@ -57,6 +63,8 @@ export function SettingsDialog({
   onOpenChange,
   onTabChange,
   settings,
+  effectiveModels,
+  onFetchModels,
   onSettingsChange,
   apiStatus,
   onCheckConnection,
@@ -72,6 +80,8 @@ export function SettingsDialog({
   onOpenChange: (open: boolean) => void
   onTabChange: (tab: SettingsTab) => void
   settings: WorkbenchSettings
+  effectiveModels: GatewayModel[]
+  onFetchModels: () => Promise<GatewayModel[]>
   onSettingsChange: (next: WorkbenchSettings) => void
   apiStatus: ApiStatus
   onCheckConnection: () => Promise<void>
@@ -93,14 +103,11 @@ export function SettingsDialog({
   const [remoteError, setRemoteError] = React.useState<string | null>(null)
   const [confirmClear, setConfirmClear] = React.useState(false)
 
-  const effectiveModels = React.useMemo(
-    () => getEffectiveModels(settings),
-    [settings]
-  )
   const effectiveIds = React.useMemo(
     () => new Set(effectiveModels.map((m) => m.id)),
     [effectiveModels]
   )
+  const defaultModelId = getDefaultModelId(settings)
 
   function patch(partial: Partial<WorkbenchSettings>) {
     onSettingsChange({ ...settings, ...partial })
@@ -120,9 +127,19 @@ export function SettingsDialog({
     patch({ customModels: [...settings.customModels, { id, name }] })
   }
 
-  function removeModel(id: string) {
+  function togglePin(id: string) {
     patch({
-      customModels: settings.customModels.filter((m) => m.id !== id),
+      customModels: settings.customModels.map((model) =>
+        model.id === id ? { ...model, pinned: !model.pinned } : model
+      ),
+    })
+  }
+
+  function removeModel(id: string) {
+    const remaining = settings.customModels.filter((m) => m.id !== id)
+    patch({
+      customModels: remaining,
+      defaultModelId: id === defaultModelId ? remaining[0]?.id : defaultModelId,
     })
   }
 
@@ -138,15 +155,9 @@ export function SettingsDialog({
     setFetchingRemote(true)
     setRemoteError(null)
     try {
-      const res = await fetch("/api/models?fetch=1")
-      const data = await res.json()
-      if (!data.connected || !Array.isArray(data.models)) {
-        setRemoteError(data.error ?? "拉取模型列表失败")
-        return
-      }
-      setRemoteModels(data.models)
-    } catch {
-      setRemoteError("网络请求失败，无法拉取硅基流动模型列表")
+      setRemoteModels(await onFetchModels())
+    } catch (error) {
+      setRemoteError(error instanceof Error ? error.message : "无法拉取硅基流动模型列表")
     } finally {
       setFetchingRemote(false)
     }
@@ -173,7 +184,7 @@ export function SettingsDialog({
 
         <div className="flex h-[540px] max-h-[82vh] w-full min-w-0 flex-col sm:flex-row">
           {/* Left Settings Navigation (sidebar-13 / Cherry Studio style) */}
-          <aside className="bg-muted/30 flex shrink-0 flex-row gap-1 overflow-x-auto border-b p-2.5 sm:w-44 sm:flex-col sm:border-r sm:border-b-0 sm:p-3">
+          <aside className="bg-muted/30 flex shrink-0 flex-row gap-1 overflow-x-auto border-b p-2.5 pr-12 sm:w-44 sm:flex-col sm:border-r sm:border-b-0 sm:p-3">
             <div className="text-muted-foreground hidden px-2.5 py-1.5 text-xs font-medium sm:block">
               工作台设置
             </div>
@@ -186,13 +197,13 @@ export function SettingsDialog({
                   type="button"
                   onClick={() => onTabChange(item.id)}
                   className={cn(
-                    "hover:bg-muted flex shrink-0 items-center gap-2 rounded-xl px-2.5 py-2 text-xs transition-colors",
+                    "hover:bg-muted flex shrink-0 items-center gap-2 rounded-xl px-1.5 py-2 text-xs transition-colors sm:px-2.5",
                     active
                       ? "bg-muted text-foreground font-medium"
                       : "text-muted-foreground"
                   )}
                 >
-                  <Icon className="size-4 shrink-0" />
+                  <Icon className="size-4 shrink-0 max-sm:hidden" />
                   <span>{item.label}</span>
                 </button>
               )
@@ -259,7 +270,7 @@ export function SettingsDialog({
                   <div>
                     <h3 className="text-sm font-medium">可用模型列表</h3>
                     <p className="text-muted-foreground mt-0.5 text-xs">
-                      聊天框里只出现你添加的模型。
+                      默认模型只用于新会话，已有会话保留原来的选择。
                     </p>
                   </div>
 
@@ -269,30 +280,80 @@ export function SettingsDialog({
                         还没有模型。填入模型 ID，或从硅基流动拉取后添加。
                       </p>
                     )}
-                    {effectiveModels.map((m) => (
-                      <div
-                        key={m.id}
-                        className="bg-background flex items-center justify-between gap-2 rounded-xl border px-3 py-2"
-                      >
-                        <div className="min-w-0">
-                          <div className="truncate text-xs font-medium">
-                            {m.name}
-                          </div>
-                          <div className="text-muted-foreground truncate font-mono text-[11px]">
-                            {m.id}
-                          </div>
-                        </div>
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon-xs"
-                          aria-label={`移除 ${m.name}`}
-                          onClick={() => removeModel(m.id)}
+                    {effectiveModels.map((m) => {
+                      const profile = getModelProfile(m.id, m.contextWindow)
+                      const isDefault = m.id === defaultModelId
+                      return (
+                        <div
+                          key={m.id}
+                          className="flex items-center justify-between gap-1.5 rounded-xl border bg-background px-2 py-2 sm:gap-2 sm:px-3"
                         >
-                          <XIcon />
-                        </Button>
-                      </div>
-                    ))}
+                          <div className="min-w-0 flex-1">
+                            <div className="truncate text-xs font-medium">
+                              {m.name}
+                            </div>
+                            <div className="truncate font-mono text-[11px] text-muted-foreground">
+                              {m.id}
+                            </div>
+                            <div className="mt-1 text-[11px] text-muted-foreground"
+                              title={profile.window ? `模型上限 ${profile.window.toLocaleString("zh-CN")} tokens` : undefined}
+                            >
+                              上下文 {formatBudget(loadContextBudget(m.id, m.contextWindow))} ·{" "}
+                              {profile.window ? "上限" : "预估上限"}{" "}
+                              {formatBudget(
+                                profile.window ?? profile.initial
+                              )}
+                            </div>
+                          </div>
+                          <Button
+                            type="button"
+                            size="xs"
+                            variant={isDefault ? "default" : "secondary"}
+                            className="rounded-full"
+                            aria-label={
+                              isDefault
+                                ? `${m.name} 已是默认模型`
+                                : `${m.name} 设为默认`
+                            }
+                            aria-pressed={isDefault}
+                            onClick={() => patch({ defaultModelId: m.id })}
+                          >
+                            {isDefault ? (
+                              <>
+                                <CheckIcon />
+                                默认
+                              </>
+                            ) : (
+                              "设为默认"
+                            )}
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon-xs"
+                            title={m.pinned ? "取消置顶" : "在模型列表置顶"}
+                            aria-label={`${m.pinned ? "取消置顶" : "置顶"} ${m.name}`}
+                            aria-pressed={!!m.pinned}
+                            onClick={() => togglePin(m.id)}
+                          >
+                            <PinIcon
+                              className={
+                                m.pinned ? "fill-current" : "text-muted-foreground"
+                              }
+                            />
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon-xs"
+                            aria-label={`移除 ${m.name}`}
+                            onClick={() => removeModel(m.id)}
+                          >
+                            <XIcon />
+                          </Button>
+                        </div>
+                      )
+                    })}
                   </div>
 
                   <form
@@ -361,6 +422,11 @@ export function SettingsDialog({
                                 <span className="truncate font-mono text-[11px]">
                                   {m.id}
                                 </span>
+                                {m.contextWindow && (
+                                  <span className="ml-auto shrink-0 text-[11px] tabular-nums text-muted-foreground">
+                                    {formatBudget(m.contextWindow)}
+                                  </span>
+                                )}
                                 <Button
                                   type="button"
                                   size="xs"

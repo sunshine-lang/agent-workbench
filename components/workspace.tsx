@@ -14,6 +14,7 @@ import {
 } from "lucide-react"
 
 import {
+  getDefaultModelId,
   getEffectiveModels,
   loadSettings,
   savePreference,
@@ -29,6 +30,8 @@ import {
   type StoredSession,
 } from "@/lib/session-history"
 import { type WorkspaceTreeNode } from "@/lib/workspace-fs"
+import { modelWindow, type ModelWindows } from "@/lib/model-windows"
+import { type GatewayModel } from "@/lib/models"
 import { type ChatUIMessage } from "@/tools"
 import { Chat } from "@/components/chat"
 import {
@@ -95,9 +98,10 @@ function readWorkspaceWidth() {
   }
 }
 
-function newSession(): Session {
+function newSession(modelId?: string): Session {
   return withDraft({
     id: crypto.randomUUID(),
+    modelId,
     title: "新对话",
     updatedAt: Date.now(),
     messages: [],
@@ -345,9 +349,11 @@ export function Workspace() {
 }
 
 function LoadedWorkspace({ history }: { history: SessionHistory }) {
+  const [settings, setSettings] = React.useState<WorkbenchSettings>(loadSettings)
+  const defaultModelId = getDefaultModelId(settings)
   const [sessions, setSessions] = React.useState(() => {
     const initial = history.sessions
-    return initial.length ? initial : [newSession()]
+    return initial.length ? initial : [newSession(defaultModelId)]
   })
   const [activeId, setActiveId] = React.useState(sessions[0].id)
   const storage = useHistorySave(history, sessions)
@@ -418,7 +424,6 @@ function LoadedWorkspace({ history }: { history: SessionHistory }) {
   const loadingTree = loadedRefresh !== workspaceRefresh
   const [editingId, setEditingId] = React.useState<string | null>(null)
   const [busyIds, setBusyIds] = React.useState(() => new Set<string>())
-  const [settings, setSettings] = React.useState<WorkbenchSettings>(loadSettings)
   const [settingsOpen, setSettingsOpen] = React.useState(false)
   const [settingsTab, setSettingsTab] = React.useState<SettingsTab>("models")
   const [apiStatus, setApiStatus] = React.useState<ApiStatus>({
@@ -430,9 +435,26 @@ function LoadedWorkspace({ history }: { history: SessionHistory }) {
     workspaceRoot: "",
   })
 
+  const [modelWindows, setModelWindows] = React.useState<ModelWindows>({})
+  const loadModels = React.useCallback((mode: "check" | "fetch") => {
+    return fetch(`/api/models?${mode}=1`)
+      .then((response) => response.json())
+      .then((data) => {
+        if (data.contextWindows) setModelWindows(data.contextWindows)
+        return data
+      })
+  }, [])
+
+  async function fetchRemoteModels(): Promise<GatewayModel[]> {
+    const data = await loadModels("fetch")
+    if (!data.connected || !Array.isArray(data.models)) {
+      throw new Error(data.error ?? "拉取模型列表失败")
+    }
+    return data.models
+  }
+
   const checkConnection = React.useCallback(() => {
-    return fetch("/api/models?check=1")
-      .then((res) => res.json())
+    return loadModels("check")
       .then((data) => {
         setApiStatus({
           loading: false,
@@ -452,7 +474,7 @@ function LoadedWorkspace({ history }: { history: SessionHistory }) {
           error: "无法连接本地服务检查 API 状态",
         }))
       })
-  }, [])
+  }, [loadModels])
 
   React.useEffect(() => {
     void checkConnection()
@@ -520,15 +542,33 @@ function LoadedWorkspace({ history }: { history: SessionHistory }) {
     })
   }, [])
 
+  function openModels() {
+    setSettingsTab("models")
+    setSettingsOpen(true)
+  }
+
+  function handleSettingsChange(next: WorkbenchSettings) {
+    // Old chats without model metadata use the first entry. Remember which
+    // one that was before removing it, without rewriting chats on startup.
+    const first = settings.customModels[0]?.id
+    if (first && first !== next.customModels[0]?.id) {
+      setSessions((prev) =>
+        prev.map((s) => (s.modelId ? s : { ...s, modelId: first }))
+      )
+    }
+    setSettings(next)
+  }
+
   function createSession() {
     const current = sessions.find((s) => s.id === activeId)
     if (
       current &&
+      (current.modelId ?? settings.customModels[0]?.id) === defaultModelId &&
       current.messages.length === 0 &&
       !current.draft.hasContent() &&
       !busyIds.has(current.id)
     ) return
-    const s = newSession()
+    const s = newSession(defaultModelId)
     setSessions((prev) => [s, ...prev])
     setActiveId(s.id)
   }
@@ -536,7 +576,7 @@ function LoadedWorkspace({ history }: { history: SessionHistory }) {
   function deleteSession(id: string) {
     handleBusy(id, false)
     const rest = sessions.filter((s) => s.id !== id)
-    const list = rest.length ? rest : [newSession()]
+    const list = rest.length ? rest : [newSession(defaultModelId)]
     setSessions(list)
     if (id === activeId) setActiveId(list[0].id)
   }
@@ -588,15 +628,18 @@ function LoadedWorkspace({ history }: { history: SessionHistory }) {
   }
 
   function clearAllSessions() {
-    const fresh = newSession()
+    const fresh = newSession(defaultModelId)
     setBusyIds(new Set())
     setSessions([fresh])
     setActiveId(fresh.id)
   }
 
   const effectiveModels = React.useMemo(
-    () => getEffectiveModels(settings),
-    [settings]
+    () => getEffectiveModels(settings).map((model) => ({
+      ...model,
+      contextWindow: modelWindow(model.id, modelWindows),
+    })),
+    [settings, modelWindows]
   )
 
   const active = sessions.find((s) => s.id === activeId)
@@ -678,7 +721,12 @@ function LoadedWorkspace({ history }: { history: SessionHistory }) {
                   <Chat
                     key={session.id}
                     id={session.id}
-                    models={effectiveModels}
+                    modelPicker={{
+                      models: effectiveModels,
+                      value: session.modelId,
+                      onValueChange: (modelId) => update(session.id, { modelId }),
+                    }}
+                    onOpenModelSettings={openModels}
                     initialMessages={session.messages}
                     active={session.id === activeId}
                     onMessagesChange={handleMessages}
@@ -741,7 +789,9 @@ function LoadedWorkspace({ history }: { history: SessionHistory }) {
         onOpenChange={setSettingsOpen}
         onTabChange={setSettingsTab}
         settings={settings}
-        onSettingsChange={setSettings}
+        effectiveModels={effectiveModels}
+        onFetchModels={fetchRemoteModels}
+        onSettingsChange={handleSettingsChange}
         apiStatus={apiStatus}
         onCheckConnection={() => {
           setApiStatus((prev) => ({ ...prev, loading: true }))

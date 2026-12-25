@@ -1,12 +1,10 @@
 import { type GatewayModel } from "@/lib/models"
-import {
-  normalizePermissionMode,
-  type PermissionMode,
-} from "@/lib/permissions"
+import { normalizePermissionMode, type PermissionMode } from "@/lib/permissions"
 
 export interface WorkbenchSettings {
   userName: string
   customModels: GatewayModel[]
+  defaultModelId?: string
   permissionMode: PermissionMode
   planMode: boolean
 }
@@ -28,6 +26,7 @@ export function loadSettings(): WorkbenchSettings {
     const parsed = JSON.parse(raw) as {
       userName?: unknown
       customModels?: unknown
+      defaultModelId?: unknown
       permissionMode?: unknown
       planMode?: unknown
       requireEditApproval?: unknown
@@ -49,9 +48,15 @@ export function loadSettings(): WorkbenchSettings {
             ) {
               return []
             }
-            return [{ id: model.id, name: model.name }]
+            return [
+              { id: model.id, name: model.name, pinned: model.pinned === true },
+            ]
           })
         : [],
+      defaultModelId:
+        typeof parsed.defaultModelId === "string"
+          ? parsed.defaultModelId
+          : undefined,
       permissionMode: normalizePermissionMode(savedMode),
       planMode: parsed.planMode === true || parsed.permissionMode === "plan",
     }
@@ -75,11 +80,20 @@ export function savePreference(key: string, value: string) {
   }
 }
 
-export function getEffectiveModels(settings: WorkbenchSettings): GatewayModel[] {
+export function getEffectiveModels(
+  settings: WorkbenchSettings
+): GatewayModel[] {
   const seen = new Set<string>()
   return settings.customModels.filter((model) => {
     if (seen.has(model.id)) return false
     seen.add(model.id)
     return true
   })
+}
+
+export function getDefaultModelId(settings: WorkbenchSettings) {
+  const { customModels, defaultModelId } = settings
+  return customModels.some((m) => m.id === defaultModelId)
+    ? defaultModelId
+    : customModels[0]?.id
 }

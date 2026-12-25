@@ -1,6 +1,10 @@
 import { expect, test } from "@playwright/test"
 
-import { estimateTokens, fitMessagesToBudget } from "../lib/context-budget"
+import {
+  estimateTokens,
+  fitMessagesToBudget,
+  outputTokenBudget,
+} from "../lib/context-budget"
 
 test("长对话只计算一次每条候选消息的长度，同时为摘要留空间", () => {
   let calls = 0
@@ -46,11 +50,26 @@ test("给附件留空间后，摘要保留文件操作和最近的原文", () =>
 
 test("最后一条消息超长时只缩短发送的副本", () => {
   const parts = [{ type: "text", text: "长".repeat(10_000) }]
+  const noAttachments = fitMessagesToBudget([{ role: "user", parts }], 18_000)
+  expect(noAttachments.messages[0].parts[0].text).toEqual(
+    "长".repeat(4_000) + "…(已截断)"
+  )
   const { messages, summary } = fitMessagesToBudget(
     [{ role: "user", parts }],
-    18_000
+    18_000,
+    6_000
   )
   expect(messages[0].parts[0].text).toEqual("长".repeat(1_000) + "…(已截断)")
   expect(summary).toBeNull()
   expect(parts[0].text).toHaveLength(10_000)
+})
+
+test("小窗口不会被预留的输出用完", () => {
+  expect(outputTokenBudget(8_192)).toBe(4_096)
+  expect(outputTokenBudget(32_000)).toBe(16_384)
+  expect(outputTokenBudget(131_072)).toBe(16_384)
+  const rows = [
+    { role: "user", parts: [{ type: "text", text: "字".repeat(1800) }] },
+  ]
+  expect(fitMessagesToBudget(rows, 8192).messages).toEqual(rows)
 })

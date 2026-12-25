@@ -2,6 +2,7 @@
 
 import { Popover } from "@base-ui/react/popover"
 
+import { type GatewayModel } from "@/lib/models"
 import { type ChatUsageMetadata } from "@/tools"
 import { Button } from "@/components/ui/button"
 import { Progress } from "@/components/ui/progress"
@@ -11,31 +12,31 @@ const tokens = new Intl.NumberFormat("zh-CN")
 
 export function ContextMeter({
   usage,
-  modelId,
+  model,
   limit,
 }: {
   usage?: ChatUsageMetadata
-  modelId: string
+  model: GatewayModel
   limit: number
 }) {
-  const switched = usage?.modelId && usage.modelId !== modelId
-  // The server reports the window used by this particular model call.
-  // Pre-upgrade messages only have counts, so label their estimate.
-  const windowSize = switched ? limit : (usage?.limit ?? limit)
+  const switched = !!usage?.modelId && usage.modelId !== model.id
   const input = usage?.input ?? 0
   const output = usage?.output ?? 0
   const reasoning = usage?.reasoning ?? 0
   // Reasoning is included in output. A multi-step turn reports its last step.
   const used = Math.max(usage?.total ?? 0, input + output)
-  const hasUsage = !switched && used > 0 && windowSize > 0
-  const percent = hasUsage ? Math.min(100, (used / windowSize) * 100) : 0
+  const hasUsage = !switched && used > 0 && limit > 0
+  const percent = hasUsage ? Math.min(100, (used / limit) * 100) : 0
   const label = !hasUsage
     ? "暂无用量"
     : percent < 1
       ? "<1%"
       : percent > 99 && percent < 100
         ? ">99%"
-        : `${Math.round(percent)}%`
+        : used > limit
+          ? "超出上限"
+          : `${Math.round(percent)}%`
+
   const radius = 6.5
   const circumference = 2 * Math.PI * radius
   const strokeDashoffset = circumference * (1 - percent / 100)
@@ -121,7 +122,7 @@ export function ContextMeter({
                   />
                   <div className="flex justify-between gap-2 text-xs text-muted-foreground">
                     <span>已用 {tokens.format(used)}</span>
-                    <span>工作台上限 {tokens.format(windowSize)}</span>
+                    <span>工作台上限 {tokens.format(limit)}</span>
                   </div>
                 </div>
                 <dl className="grid grid-cols-[1fr_auto] gap-x-3 gap-y-1 border-t pt-3 text-right">
@@ -143,8 +144,14 @@ export function ContextMeter({
               </>
             ) : (
               <div className="flex justify-between gap-2">
-                <span className="text-muted-foreground">当前上限</span>
-                <span>{tokens.format(windowSize)} tokens</span>
+                <span className="text-muted-foreground">工作台上限</span>
+                <span>{tokens.format(limit)} tokens</span>
+              </div>
+            )}
+            {model.contextWindow && model.contextWindow !== limit && (
+              <div className="flex justify-between gap-2 border-t pt-2 text-xs">
+                <span className="text-muted-foreground">模型上限</span>
+                <span>{tokens.format(model.contextWindow)} tokens</span>
               </div>
             )}
             <Popover.Description className="text-xs leading-relaxed text-muted-foreground">
@@ -152,9 +159,11 @@ export function ContextMeter({
                 ? switched
                   ? "已切换模型，等待新模型返回用量。"
                   : "模型返回用量后，这里会显示统计。"
-                : usage?.limit
-                  ? "按上次调用统计，单位为 token。"
-                  : "旧记录按工作台当前上限估算。"}
+                : !usage?.limit
+                  ? "旧记录按工作台当前上限估算。"
+                  : usage.limit !== limit
+                    ? `上次调用上限为 ${tokens.format(usage.limit)}，占比按当前上限计算。`
+                    : "按上次调用统计，单位为 token。"}
             </Popover.Description>
           </Popover.Popup>
         </Popover.Positioner>

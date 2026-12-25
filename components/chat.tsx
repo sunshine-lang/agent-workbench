@@ -14,7 +14,6 @@ import {
   saveContextBudget,
   saveThinkingMode,
   type ContextBudget,
-  type GatewayModel,
   type ThinkingMode,
 } from "@/lib/models"
 import { type PermissionMode } from "@/lib/permissions"
@@ -27,6 +26,7 @@ import {
   type PendingApprovalPart,
 } from "@/components/approval-card"
 import { ChatMessage } from "@/components/chat-message"
+import { type ModelPickerProps } from "@/components/model-select"
 import { PromptForm } from "@/components/prompt-form"
 import { QuestionCard } from "@/components/question-card"
 import { StatusIcon } from "@/components/status-icon"
@@ -53,16 +53,18 @@ import { Trace, TraceIcon, TraceLine, TraceTitle } from "@/components/ui/trace"
 
 const HISTORY_PAGE_SIZE = 30
 
-function modelPreferences(model: string) {
+function modelPreferences(model: string, contextWindow?: number) {
   return {
     model,
+    contextWindow,
     thinkingMode: loadThinkingMode(model),
-    contextBudget: loadContextBudget(model),
+    contextBudget: loadContextBudget(model, contextWindow),
   }
 }
 
 export function Chat({
-  models,
+  modelPicker,
+  onOpenModelSettings,
   id,
   initialMessages,
   onMessagesChange,
@@ -77,7 +79,8 @@ export function Chat({
   planMode = false,
   onPlanModeChange,
 }: {
-  models: GatewayModel[]
+  modelPicker: Omit<ModelPickerProps, "current"> & { value?: string }
+  onOpenModelSettings: () => void
   id: string
   initialMessages: ChatUIMessage[]
   onMessagesChange: (id: string, messages: ChatUIMessage[]) => void
@@ -92,15 +95,20 @@ export function Chat({
   planMode?: boolean
   onPlanModeChange?: (plan: boolean) => void
 }) {
-  const [model, setModel] = React.useState(models[0]?.id ?? "")
-  const resolvedModel = models.some((m) => m.id === model)
-    ? model
-    : (models[0]?.id ?? "")
+  // Only legacy sessions can fall back to the first model. When the saved
+  // selection was removed, require a new choice before sending anything.
+  const { models, value = models[0]?.id } = modelPicker
+  const selectedModel = models.find((m) => m.id === value)
+  const resolvedModel = selectedModel?.id ?? ""
+  const contextWindow = selectedModel?.contextWindow
   const [preferences, setPreferences] = React.useState(() =>
-    modelPreferences(resolvedModel)
+    modelPreferences(resolvedModel, contextWindow)
   )
-  if (preferences.model !== resolvedModel) {
-    setPreferences(modelPreferences(resolvedModel))
+  if (
+    preferences.model !== resolvedModel ||
+    preferences.contextWindow !== contextWindow
+  ) {
+    setPreferences(modelPreferences(resolvedModel, contextWindow))
   }
   const { thinkingMode, contextBudget } = preferences
   const [autoCommand, setAutoCommand] = React.useState<string | null>(null)
@@ -202,6 +210,9 @@ export function Chat({
 
   // Never silently reuse a prior reply when the newest one lacks usage.
   const latestReply = messages.findLast((message) => message.role === "assistant")
+  const usage = latestReply?.metadata?.usage
+  // Once a model has been selected, don't attribute untagged legacy usage to it.
+  const contextUsage = usage?.modelId || !modelPicker.value ? usage : undefined
 
   const requestBody = {
     model: resolvedModel,
@@ -302,9 +313,10 @@ export function Chat({
             </EmptyHeader>
             <EmptyContent>
               <Suggestions
-                onSelect={(prompt) =>
+                onSelect={(prompt) => {
+                  if (!resolvedModel) return onOpenModelSettings()
                   sendMessage({ text: prompt }, { body: requestBody })
-                }
+                }}
               />
             </EmptyContent>
           </Empty>
@@ -346,7 +358,10 @@ export function Chat({
                       }
                       onEdit={handleEdit}
                       onRetry={
-                        !isBusy && !waiting && message.id === lastMessage?.id
+                        resolvedModel &&
+                        !isBusy &&
+                        !waiting &&
+                        message.id === lastMessage?.id
                           ? () =>
                               regenerate({
                                 messageId: message.id,
@@ -440,9 +455,11 @@ export function Chat({
           </Alert>
         )}
         <PromptForm
-          models={models}
-          model={resolvedModel}
-          onModelChange={setModel}
+          modelPicker={{
+            models,
+            current: selectedModel,
+            onValueChange: modelPicker.onValueChange,
+          }}
           thinkingMode={thinkingMode}
           onThinkingModeChange={handleThinkingModeChange}
           contextBudget={contextBudget}
@@ -455,7 +472,7 @@ export function Chat({
           waitingForDecision={waiting}
           workspaceFiles={workspaceFiles}
           draft={draft}
-          contextUsage={latestReply?.metadata?.usage}
+          contextUsage={contextUsage}
           onSubmit={(text, files, localAttachments, editingId) => {
             if (!resolvedModel) return
             const imageFiles = localAttachments

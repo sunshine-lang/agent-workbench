@@ -1,9 +1,13 @@
+import { modelWindow } from "@/lib/model-windows"
+import { getSiliconFlowWindows } from "@/lib/siliconflow-catalog"
 import { WORKSPACE_ROOT } from "@/lib/workspace-fs"
 
 const SILICONFLOW_BASE = "https://api.siliconflow.cn/v1"
 
 function friendlyName(modelId: string) {
-  const short = modelId.includes("/") ? modelId.split("/").slice(1).join("/") : modelId
+  const short = modelId.includes("/")
+    ? modelId.split("/").slice(1).join("/")
+    : modelId
   return short.replace(/-/g, " ")
 }
 
@@ -35,15 +39,15 @@ export async function GET(req: Request) {
   }
 
   try {
-    const res = await fetch(
-      `${SILICONFLOW_BASE}/models?type=text&sub_type=chat`,
-      {
+    const [res, contextWindows] = await Promise.all([
+      fetch(`${SILICONFLOW_BASE}/models?type=text&sub_type=chat`, {
         headers: {
           Authorization: `Bearer ${apiKey}`,
         },
         signal: AbortSignal.timeout(8000),
-      }
-    )
+      }),
+      getSiliconFlowWindows(),
+    ])
 
     if (!res.ok) {
       return Response.json(
@@ -67,7 +71,11 @@ export async function GET(req: Request) {
       ? data.data
           .map((item) => item?.id)
           .filter((id): id is string => typeof id === "string" && id.length > 0)
-          .map((id) => ({ id, name: friendlyName(id) }))
+          .map((id) => ({
+            id,
+            name: friendlyName(id),
+            contextWindow: modelWindow(id, contextWindows),
+          }))
       : []
 
     return Response.json({
@@ -76,6 +84,7 @@ export async function GET(req: Request) {
       provider: "SiliconFlow",
       baseURL: SILICONFLOW_BASE,
       workspaceRoot: WORKSPACE_ROOT,
+      contextWindows,
       ...(fetchRemote ? { models } : { modelCount: models.length }),
     })
   } catch (err) {
@@ -86,7 +95,9 @@ export async function GET(req: Request) {
       baseURL: SILICONFLOW_BASE,
       workspaceRoot: WORKSPACE_ROOT,
       error:
-        err instanceof Error ? `连接失败：${err.message}` : "无法连接到硅基流动。",
+        err instanceof Error
+          ? `连接失败：${err.message}`
+          : "无法连接到硅基流动。",
     })
   }
 }
