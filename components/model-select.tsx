@@ -7,6 +7,7 @@ import {
   formatBudget,
   getContextLimit,
   getModelProfile,
+  supportsThinking,
   THINKING_MODES,
   isThinkingMode,
   type ContextBudget,
@@ -26,6 +27,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { InputGroupButton } from "@/components/ui/input-group"
+import { modelKey } from "@/lib/provider-types"
 
 export interface ModelPickerProps {
   models: GatewayModel[]
@@ -83,13 +85,25 @@ export function ModelSelect({
   contextBudget: ContextBudget
   onContextBudgetChange: (budget: ContextBudget) => void
 }) {
-  const value = current?.id ?? ""
+  const value = current ? modelKey(current) : ""
+  const showProvider = new Set(models.map((m) => m.provider)).size > 1
+  const ambiguous =
+    showProvider &&
+    current &&
+    models.some(
+      (model) =>
+        model.provider !== current.provider && model.name === current.name
+    )
   const modelName =
     current?.name ?? (models.length ? "请重新选择模型" : "未添加模型")
+  const label =
+    showProvider && current
+      ? current.providerName + " / " + modelName
+      : modelName
   const profile = getModelProfile(value, current?.contextWindow)
   const effort =
     current &&
-    profile.thinking &&
+    supportsThinking(current.id, current.thinkingStyle, current.provider) &&
     THINKING_MODES.find((mode) => mode.value === thinkingMode)
   const limit = getContextLimit(value, contextBudget, current?.contextWindow)
   // Only change the display order. Older chats still use the first configured model.
@@ -108,16 +122,22 @@ export function ModelSelect({
           <InputGroupButton
             size="sm"
             variant="ghost"
+            title={label}
             aria-label={
-              effort
-                ? `模型 ${modelName}，思考 ${effort.label}`
-                : `模型 ${modelName}`
+              effort ? `模型 ${label}，思考 ${effort.label}` : `模型 ${label}`
             }
             className="h-7 max-w-60 min-w-0 shrink gap-1.5 rounded-full px-2 text-xs font-normal text-foreground/90 hover:bg-foreground/10 hover:text-foreground aria-expanded:bg-foreground/10 aria-expanded:text-foreground dark:hover:bg-foreground/15 dark:aria-expanded:bg-foreground/15"
           />
         }
       >
-        <span className="min-w-0 truncate">{modelName}</span>
+        <span className="min-w-0 truncate">
+          {ambiguous && (
+            <span className="text-muted-foreground">
+              {current.providerName} /{" "}
+            </span>
+          )}
+          {modelName}
+        </span>
         {effort && (
           <span className="shrink-0 rounded-full bg-foreground/8 px-1.5 py-0.5 text-[10px] leading-none text-muted-foreground">
             {effort.label}
@@ -199,12 +219,23 @@ export function ModelSelect({
               ) : (
                 choices.map((model) => (
                   <DropdownMenuRadioItem
-                    key={model.id}
-                    value={model.id}
+                    key={modelKey(model)}
+                    value={modelKey(model)}
+                    title={model.id}
+                    aria-label={
+                      showProvider
+                        ? model.name + " · " + model.providerName
+                        : model.name
+                    }
                     className="max-w-[min(20rem,calc(100vw-2rem))] break-all"
                     closeOnClick
                   >
                     {model.name}
+                    {showProvider && (
+                      <span className="ml-auto truncate text-xs text-muted-foreground">
+                        {model.providerName}
+                      </span>
+                    )}
                   </DropdownMenuRadioItem>
                 ))
               )}

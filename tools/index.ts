@@ -47,6 +47,8 @@ export interface ChatUsageMetadata {
   modelId?: string
   limit?: number
   input: number
+  // Part of input. A null receipt clears the previous step's count.
+  cachedInput?: number | null
   output: number
   reasoning: number
   total: number

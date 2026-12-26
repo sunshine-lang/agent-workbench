@@ -17,7 +17,6 @@ import {
   getDefaultModelId,
   getEffectiveModels,
   loadSettings,
-  savePreference,
   saveSettings,
   type WorkbenchSettings,
 } from "@/lib/settings"
@@ -30,8 +29,9 @@ import {
   type StoredSession,
 } from "@/lib/session-history"
 import { type WorkspaceTreeNode } from "@/lib/workspace-fs"
-import { modelWindow, type ModelWindows } from "@/lib/model-windows"
-import { type GatewayModel } from "@/lib/models"
+import { modelKey } from "@/lib/provider-types"
+import { savePreference } from "@/lib/preferences"
+import { useProviders } from "@/hooks/use-providers"
 import { type ChatUIMessage } from "@/tools"
 import { Chat } from "@/components/chat"
 import {
@@ -426,59 +426,14 @@ function LoadedWorkspace({ history }: { history: SessionHistory }) {
   const [busyIds, setBusyIds] = React.useState(() => new Set<string>())
   const [settingsOpen, setSettingsOpen] = React.useState(false)
   const [settingsTab, setSettingsTab] = React.useState<SettingsTab>("models")
-  const [apiStatus, setApiStatus] = React.useState<ApiStatus>({
-    loading: true,
-    configured: false,
-    connected: false,
-    provider: "SiliconFlow",
-    baseURL: "https://api.siliconflow.cn/v1",
-    workspaceRoot: "",
-  })
-
-  const [modelWindows, setModelWindows] = React.useState<ModelWindows>({})
-  const loadModels = React.useCallback((mode: "check" | "fetch") => {
-    return fetch(`/api/models?${mode}=1`)
-      .then((response) => response.json())
-      .then((data) => {
-        if (data.contextWindows) setModelWindows(data.contextWindows)
-        return data
-      })
-  }, [])
-
-  async function fetchRemoteModels(): Promise<GatewayModel[]> {
-    const data = await loadModels("fetch")
-    if (!data.connected || !Array.isArray(data.models)) {
-      throw new Error(data.error ?? "拉取模型列表失败")
-    }
-    return data.models
-  }
-
-  const checkConnection = React.useCallback(() => {
-    return loadModels("check")
-      .then((data) => {
-        setApiStatus({
-          loading: false,
-          configured: Boolean(data.configured),
-          connected: Boolean(data.connected),
-          provider: String(data.provider ?? "SiliconFlow"),
-          baseURL: String(data.baseURL ?? "https://api.siliconflow.cn/v1"),
-          workspaceRoot: String(data.workspaceRoot ?? ""),
-          error: typeof data.error === "string" ? data.error : undefined,
-        })
-      })
-      .catch(() => {
-        setApiStatus((prev) => ({
-          ...prev,
-          loading: false,
-          connected: false,
-          error: "无法连接本地服务检查 API 状态",
-        }))
-      })
-  }, [loadModels])
-
-  React.useEffect(() => {
-    void checkConnection()
-  }, [checkConnection])
+  const active = sessions.find((s) => s.id === activeId)
+  const models = React.useMemo(() => getEffectiveModels(settings), [settings])
+  const firstKey = models[0] && modelKey(models[0])
+  const current = models.find((m) => modelKey(m) === (active?.modelId ?? firstKey))
+  const { apiStatus, check, updated, reload, effectiveModels } = useProviders(
+    current?.provider ?? "siliconflow",
+    models
+  )
 
   React.useEffect(() => {
     saveSettings(settings)
@@ -550,8 +505,9 @@ function LoadedWorkspace({ history }: { history: SessionHistory }) {
   function handleSettingsChange(next: WorkbenchSettings) {
     // Old chats without model metadata use the first entry. Remember which
     // one that was before removing it, without rewriting chats on startup.
-    const first = settings.customModels[0]?.id
-    if (first && first !== next.customModels[0]?.id) {
+    const first = firstKey
+    const nextFirst = next.customModels[0]
+    if (first && (!nextFirst || first !== modelKey(nextFirst))) {
       setSessions((prev) =>
         prev.map((s) => (s.modelId ? s : { ...s, modelId: first }))
       )
@@ -563,7 +519,7 @@ function LoadedWorkspace({ history }: { history: SessionHistory }) {
     const current = sessions.find((s) => s.id === activeId)
     if (
       current &&
-      (current.modelId ?? settings.customModels[0]?.id) === defaultModelId &&
+      (current.modelId ?? firstKey) === defaultModelId &&
       current.messages.length === 0 &&
       !current.draft.hasContent() &&
       !busyIds.has(current.id)
@@ -633,16 +589,6 @@ function LoadedWorkspace({ history }: { history: SessionHistory }) {
     setSessions([fresh])
     setActiveId(fresh.id)
   }
-
-  const effectiveModels = React.useMemo(
-    () => getEffectiveModels(settings).map((model) => ({
-      ...model,
-      contextWindow: modelWindow(model.id, modelWindows),
-    })),
-    [settings, modelWindows]
-  )
-
-  const active = sessions.find((s) => s.id === activeId)
 
   const filtered = sessions
     .filter((s) => s.title.toLowerCase().includes(query.trim().toLowerCase()))
@@ -790,13 +736,11 @@ function LoadedWorkspace({ history }: { history: SessionHistory }) {
         onTabChange={setSettingsTab}
         settings={settings}
         effectiveModels={effectiveModels}
-        onFetchModels={fetchRemoteModels}
         onSettingsChange={handleSettingsChange}
         apiStatus={apiStatus}
-        onCheckConnection={() => {
-          setApiStatus((prev) => ({ ...prev, loading: true }))
-          return checkConnection()
-        }}
+        onCheckConnection={check}
+        onProvidersChange={updated}
+        onReload={reload}
         sessionCount={sessions.length}
         saveStatus={storage.problem ? "error" : storage.saving ? "saving" : "saved"}
         onRestore={restoreSessions}

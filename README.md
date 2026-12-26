@@ -10,7 +10,7 @@
 
 ## 快速开始
 
-准备好 Git、Node.js（推荐 24）、pnpm 和一个 [硅基流动（SiliconFlow）](https://siliconflow.cn/) API Key。工作台和文件在本机，模型在云端。对话、引用的文件内容和工具结果可能会发给 SiliconFlow。
+准备好 Git、Node.js（推荐 24）、pnpm 和一个可用的对话模型。支持硅基流动、OpenAI、OpenRouter、DeepSeek 和自定义 OpenAI 兼容网关。对话、引用的文件和工具结果可能会发送给你选择的服务。
 
 > [!WARNING]
 > 仅供可信的本机环境使用。聊天、文件和命令接口没有登录验证。命令以 `workspace/` 为起始目录，仍可能影响本机其他文件。请勿把服务直接开放到局域网或公网。
@@ -23,16 +23,17 @@ cd agent-workbench
 pnpm install
 ```
 
-### 2. 配置密钥
+### 2. 配置模型服务
 
-在项目根目录把 [`.env.example`](.env.example) 复制为 `.env.local`。在 macOS 或 Linux 上用 `cp .env.example .env.local`，在 Windows PowerShell 里用 `Copy-Item .env.example .env.local`。打开新文件，填好第一行的密钥就能试用下面的例子。
+可以直接启动工作台，在「设置 → 模型与 API」中选择厂商，填写 API Key 并保存。页面保存的密钥以明文写入本机服务端的 `.agent-workbench/providers.local.json`，请保护好这个文件。
+
+也可以参考 [`.env.example`](.env.example) 在项目根目录的 `.env.local` 配置所用厂商的密钥。已有配置可以继续使用。下面以硅基流动为例。
 
 ```dotenv
 SILICONFLOW_API_KEY=替换成你的密钥
-TAVILY_API_KEY=
 ```
 
-只有网页搜索需要 [Tavily](https://tavily.com/) 的密钥。`.env.local` 已加入 [Git 忽略规则](.gitignore)，请勿提交密钥。
+只有网页搜索需要 [Tavily](https://tavily.com/) 的密钥。`.env.local` 和 `.agent-workbench/` 已加入 [Git 忽略规则](.gitignore)。[查看配置优先级和使用范围](docs/permissions.md#厂商配置)。
 
 ### 3. 启动并添加模型
 
@@ -42,12 +43,14 @@ pnpm dev --hostname 127.0.0.1
 
 打开 [http://127.0.0.1:3000](http://127.0.0.1:3000)。如果端口已被占用，以终端显示的地址为准。
 
-点左下角齿轮，进入「模型与 API」。先点「测试连接」，成功后点「从硅基流动拉取模型列表」。选一个支持工具调用的对话模型，点「添加」。也可以手动填写模型 ID。回到输入框，确认右下角显示了模型名。
+点左下角齿轮，进入「模型与 API」。选择厂商并保存配置，点「测试连接」和「拉取模型列表」。找到支持工具调用的对话模型，点「添加」。网关未提供模型列表时，可手动填写模型 ID。自定义网关填写基础地址，例如 `http://127.0.0.1:11434/v1`，无需加上 `/chat/completions`。
+
+点已添加模型下方的铅笔可自定义上下文上限。支持精确 token 数、`128K` 或 `1M`，已知厂商上限时不能超出。点「恢复自动」可重新采用自动规格。回到输入框，点击右下角的模型名切换模型或选择本次使用的上下文档位。
 
 <details>
 <summary>查看模型设置截图</summary>
 
-![模型与 API 页面里的测试连接、拉取列表和添加按钮](docs/images/settings.png)
+![选择模型厂商、测试连接、添加模型和调整上下文上限的示例](docs/images/settings.png)
 
 </details>
 
@@ -84,7 +87,7 @@ pnpm dev --hostname 127.0.0.1
 | Agent 的角色、回复方式和工具使用约定 | [聊天路由里的系统提示](app/api/chat/route.ts) |
 | 新增工具，显示调用过程和结果 | [添加工具](docs/development.md#添加工具) · [注册表](tools/index.ts) · [消息组件](components/chat-message.tsx) |
 | 文件读写和命令审批 | [文件操作](lib/workspace-fs.ts) · [命令策略](lib/command-policy.ts) |
-| 模型接入和长对话裁剪 | [SiliconFlow 客户端](lib/siliconflow.ts) · [上下文预算](lib/context-budget.ts) |
+| 模型接入和长对话裁剪 | [厂商配置](lib/providers.ts) · [模型客户端](lib/siliconflow.ts) · [上下文预算](lib/context-budget.ts) |
 
 [开发指南](docs/development.md) 以一次文件修改为例，说明请求怎样从输入框走到文件，再把结果显示在对话里。使用中遇到问题可以[提交 Issue](https://github.com/sunshine-lang/agent-workbench/issues)，请先移除密钥和私人文件内容。
 

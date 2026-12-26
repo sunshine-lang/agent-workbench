@@ -9,7 +9,7 @@ import { convertArrayToReadableStream, MockLanguageModelV4 } from "ai/test"
 import { POST } from "../app/api/chat/route"
 import { PUT } from "../app/api/workspace/route"
 import { commandApprovalReason } from "../lib/command-policy"
-import { siliconflow } from "../lib/siliconflow"
+import { modelClient } from "../lib/siliconflow"
 import { WORKSPACE_ROOT } from "../lib/workspace-fs"
 import { getTools } from "../tools"
 
@@ -57,7 +57,7 @@ async function prepare(page: Page, actions: Action[], mode = "ask") {
       }
     },
   })
-  mock.method(siliconflow, "chat", () => model)
+  mock.method(modelClient, "chat", () => ({ model }))
   await page.route("**/api/**", async (route) => {
     const req = route.request()
     const url = new URL(req.url())

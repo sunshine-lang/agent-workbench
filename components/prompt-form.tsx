@@ -342,6 +342,7 @@ export function PromptForm({
     !waitingForDecision &&
     pendingReads === 0 &&
     !!modelPicker.current?.id &&
+    modelPicker.current.configured !== false &&
     (input.trim().length > 0 || localAttachments.length > 0)
 
   function handleSubmit(event?: React.FormEvent) {
@@ -544,7 +545,9 @@ export function PromptForm({
           <InputGroupTextarea
             ref={textareaRef}
             placeholder={
-              planMode
+              modelPicker.current?.configured === false
+                ? `请先在设置中配置 ${modelPicker.current.providerName}，或切换模型`
+                : planMode
                 ? "计划模式：先说目标，只出方案，不改文件、不跑命令…"
                 : "输入消息，输入 @ 引用工作区文件，或拖拽 / 粘贴截图…"
             }

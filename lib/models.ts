@@ -1,11 +1,63 @@
 import { modelWindow, validWindow } from "@/lib/model-windows"
-import { savePreference } from "@/lib/settings"
+import type { ProviderId, ThinkingStyle } from "@/lib/provider-types"
+import { savePreference } from "@/lib/preferences"
 
 export interface GatewayModel {
   id: string
   name: string
+  provider?: ProviderId
+  customWindow?: number
   pinned?: boolean
+  // Derived from the current provider. Never persisted as user preferences.
+  providerName?: string
+  configured?: boolean
+  thinkingStyle?: ThinkingStyle
+  officialWindow?: number
   contextWindow?: number
+}
+
+export const MIN_WINDOW = 4_096
+export const MAX_WINDOW = 10_000_000
+
+export function validCustomWindow(value: unknown): value is number {
+  return validWindow(value) && value >= MIN_WINDOW && value <= MAX_WINDOW
+}
+
+export function parseWindow(text: string) {
+  const match = /^(\d+)\s*([km]?)$/i.exec(text.trim())
+  if (!match) return
+  const unit = match[2].toLowerCase()
+  const amount =
+    Number(match[1]) * (unit === "m" ? 1_000_000 : unit === "k" ? 1000 : 1)
+  return validCustomWindow(amount) ? amount : undefined
+}
+
+export function effectiveWindow(official?: number, custom?: number) {
+  if (!validCustomWindow(custom)) return official
+  return official ? Math.min(official, custom) : custom
+}
+
+export function modelName(id: string) {
+  return id.slice(id.indexOf("/") + 1).replace(/-/g, " ")
+}
+
+export function supportsThinking(
+  id: string,
+  style: ThinkingStyle = "siliconflow_budget",
+  provider?: ProviderId
+) {
+  if (style === "none") return false
+  if (provider === "custom") return true
+  if (style === "openai_effort") {
+    const name = id.split("/").at(-1) ?? id
+    return (
+      /^(gpt-[56]|o[134])(?:[.-]|$)/i.test(name) &&
+      !/(-chat(?:-|$)|^o1-(mini|preview))/i.test(name)
+    )
+  }
+  return !/^qwen\/qwen3-coder-(30b-a3b|480b-a35b)-instruct$/i.test(
+    id.replace(/^pro\//i, "")
+  )
 }
 
 export type ContextBudget = number
@@ -40,8 +92,7 @@ export function getModelProfile(modelId: string, contextWindow?: number) {
       : maximum > 131_072
         ? budgets[budgets.length - 2]
         : maximum
-  const thinking = !/^qwen\/qwen3-coder-(30b-a3b|480b-a35b)-instruct$/.test(id)
-  return { budgets, initial, window, thinking }
+  return { budgets, initial, window }
 }
 
 export function formatBudget(value: number) {
