@@ -545,11 +545,13 @@ export function PromptForm({
           <InputGroupTextarea
             ref={textareaRef}
             placeholder={
-              modelPicker.current?.configured === false
-                ? `请先在设置中配置 ${modelPicker.current.providerName}，或切换模型`
-                : planMode
-                ? "计划模式：先说目标，只出方案，不改文件、不跑命令…"
-                : "输入消息，输入 @ 引用工作区文件，或拖拽 / 粘贴截图…"
+              !modelPicker.current
+                ? "请先在设置的「模型与 API」中添加一个模型"
+                : modelPicker.current.configured === false
+                  ? `请先在设置中配置 ${modelPicker.current.providerName}，或切换模型`
+                  : planMode
+                    ? "计划模式：先说目标，只出方案，不改文件、不跑命令…"
+                    : "输入消息，输入 @ 引用工作区文件，或拖拽 / 粘贴截图…"
             }
             className="px-4 pt-3.5 pb-2"
             value={input}
