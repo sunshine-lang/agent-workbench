@@ -19,6 +19,13 @@ test("未添加模型时提示去设置，发送被拦住，也不请求聊天�
     return route.abort()
   })
 
+  await page.addInitScript(() => {
+    localStorage.setItem(
+      "workbench-settings-v1",
+      JSON.stringify({ customModels: [] })
+    )
+  })
+
   await page.goto("/")
 
   await expect(
